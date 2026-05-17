@@ -294,7 +294,7 @@ void PromptTreeModel::emitSubtreeDataChanged(TreeItem *item, const QVector<int> 
         return;
     }
 
-    if (!item->children.isEmpty()) {
+    if (!item->children.empty()) {
         const QModelIndex parent_index = item == root_item_.get() ? QModelIndex() : indexForItem(item);
         const QModelIndex first = index(0, 0, parent_index);
         const QModelIndex last = index(static_cast<int>(item->children.size()) - 1, 0, parent_index);
