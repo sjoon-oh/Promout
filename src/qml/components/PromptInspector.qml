@@ -1,0 +1,473 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Promout.Backend 1.0
+
+Pane {
+    id: root
+
+    PromoutTheme {
+        id: theme
+    }
+
+    padding: 12
+    clip: true
+
+    readonly property int titleSize: 17
+    readonly property int sectionTitleSize: 13
+    readonly property int bodyTextSize: 13
+    readonly property int headingTextSize: 14
+
+    background: Rectangle {
+        radius: 12
+        color: theme.pane
+        border.width: 1
+        border.color: theme.border
+    }
+
+    function statusValue(value) {
+        return PromptController.hasSelection ? value : qsTr("—")
+    }
+
+    function countValue(value) {
+        return PromptController.hasSelection ? PromptController.compactCount(value) : qsTr("—")
+    }
+
+    function byteValue(value) {
+        return PromptController.hasSelection ? PromptController.compactBytes(value) : qsTr("—")
+    }
+
+    function escapeHtml(value) {
+        return String(value)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/\"/g, "&quot;")
+    }
+
+    function inlineMarkdown(value) {
+        var text = escapeHtml(value)
+        text = text.replace(/`([^`]+)`/g, "<code style='font-family: monospace; background-color: " + theme.field + "; padding: 1px 3px; border-radius: 4px;'>$1</code>")
+        text = text.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+        text = text.replace(/\*([^*]+)\*/g, "<i>$1</i>")
+        return text
+    }
+
+    function markdownPreviewHtml(markdown) {
+        if (!PromptController.hasSelection || markdown.length === 0) {
+            return "<p style='color:" + theme.mutedText + ";'>" + qsTr("No prompt content to preview.") + "</p>"
+        }
+
+        var lines = String(markdown).split(/\r?\n/)
+        var html = []
+        var inCode = false
+        var inList = false
+        var paragraph = []
+
+        function flushParagraph() {
+            if (paragraph.length > 0) {
+                html.push("<p style='margin: 0 0 8px 0; line-height: 1.35;'>" + inlineMarkdown(paragraph.join(" ")) + "</p>")
+                paragraph = []
+            }
+        }
+
+        function closeList() {
+            if (inList) {
+                html.push("</ul>")
+                inList = false
+            }
+        }
+
+        for (var i = 0; i < lines.length; ++i) {
+            var raw = lines[i]
+            var trimmed = raw.trim()
+
+            if (trimmed.indexOf("```") === 0) {
+                flushParagraph()
+                closeList()
+                if (!inCode) {
+                    html.push("<pre style='font-family: monospace; font-size: 12px; white-space: pre-wrap; background-color:" + theme.field + "; border: 1px solid " + theme.borderSubtle + "; border-radius: 8px; padding: 8px;'>")
+                    inCode = true
+                } else {
+                    html.push("</pre>")
+                    inCode = false
+                }
+                continue
+            }
+
+            if (inCode) {
+                html.push(escapeHtml(raw) + "\n")
+                continue
+            }
+
+            if (trimmed.length === 0) {
+                flushParagraph()
+                closeList()
+                continue
+            }
+
+            if (trimmed.indexOf("# ") === 0) {
+                flushParagraph()
+                closeList()
+                html.push("<p style='font-size:" + root.headingTextSize + "px; font-weight:700; margin: 4px 0 6px 0;'>" + inlineMarkdown(trimmed.substring(2)) + "</p>")
+                continue
+            }
+            if (trimmed.indexOf("## ") === 0) {
+                flushParagraph()
+                closeList()
+                html.push("<p style='font-size:" + (root.headingTextSize - 1) + "px; font-weight:700; margin: 4px 0 6px 0;'>" + inlineMarkdown(trimmed.substring(3)) + "</p>")
+                continue
+            }
+            if (trimmed.indexOf("### ") === 0) {
+                flushParagraph()
+                closeList()
+                html.push("<p style='font-size:" + root.bodyTextSize + "px; font-weight:700; margin: 3px 0 5px 0;'>" + inlineMarkdown(trimmed.substring(4)) + "</p>")
+                continue
+            }
+
+            if (trimmed.indexOf("- ") === 0 || trimmed.indexOf("* ") === 0) {
+                flushParagraph()
+                if (!inList) {
+                    html.push("<ul style='margin-top: 0; margin-bottom: 8px;'>")
+                    inList = true
+                }
+                html.push("<li style='margin-bottom: 3px;'>" + inlineMarkdown(trimmed.substring(2)) + "</li>")
+                continue
+            }
+
+            closeList()
+            paragraph.push(trimmed)
+        }
+
+        flushParagraph()
+        closeList()
+        if (inCode) {
+            html.push("</pre>")
+        }
+        return html.join("\n")
+    }
+
+    component StatRow: RowLayout {
+        property string labelText: ""
+        property string valueText: "—"
+        property color labelColor: "#808080"
+
+        Layout.fillWidth: true
+        Layout.preferredWidth: 0
+
+        Label {
+            text: labelText
+            color: labelColor
+            elide: Text.ElideRight
+            Layout.fillWidth: true
+        }
+        Label {
+            text: valueText
+            horizontalAlignment: Text.AlignRight
+            font.bold: true
+            Layout.preferredWidth: 76
+        }
+    }
+
+    ScrollView {
+        id: inspectorScroll
+        anchors.fill: parent
+        clip: true
+        contentWidth: availableWidth
+        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        ScrollBar.vertical.policy: ScrollBar.AsNeeded
+
+        ColumnLayout {
+            width: inspectorScroll.availableWidth
+            spacing: 12
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 0
+                spacing: 2
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 0
+                    spacing: 8
+
+                    PromoutIcon {
+                        Layout.preferredWidth: 19
+                        Layout.preferredHeight: 19
+                        name: "inspector"
+                        color: theme.icon
+                        strokeWidth: 1.8
+                    }
+
+                    Label {
+                        text: qsTr("Prompt Inspector")
+                        font.pixelSize: root.titleSize
+                        font.bold: true
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 0
+                    }
+                }
+
+                Label {
+                    text: PromptController.hasSelection ? PromptController.selectedTitle : qsTr("No prompt selected")
+                    color: theme.mutedText
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    clip: true
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 0
+                }
+            }
+
+            Frame {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 0
+                padding: 12
+                clip: true
+
+                background: Rectangle {
+                    radius: 12
+                    color: theme.card
+                    border.width: 1
+                    border.color: theme.border
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 9
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        PromoutIcon {
+                            Layout.preferredWidth: 14
+                            Layout.preferredHeight: 14
+                            name: "stats"
+                            color: theme.icon
+                            strokeWidth: 1.6
+                        }
+
+                        Label {
+                            text: qsTr("Text Status")
+                            font.pixelSize: root.sectionTitleSize
+                            font.bold: true
+                            Layout.fillWidth: true
+                        }
+                    }
+
+                    Label {
+                        text: qsTr("Current prompt")
+                        color: theme.subtleText
+                        font.pixelSize: 11
+                        font.bold: true
+                        Layout.fillWidth: true
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 0
+                        spacing: 7
+
+                        StatRow { labelColor: theme.mutedText; labelText: qsTr("Characters"); valueText: root.countValue(PromptController.selectedCharacterCount) }
+                        StatRow { labelColor: theme.mutedText; labelText: qsTr("Words"); valueText: root.countValue(PromptController.selectedWordCount) }
+                        StatRow { labelColor: theme.mutedText; labelText: qsTr("Est. tokens"); valueText: root.countValue(PromptController.selectedEstimatedTokenCount) }
+                        StatRow { labelColor: theme.mutedText; labelText: qsTr("UTF-8 bytes"); valueText: root.byteValue(PromptController.selectedTextSizeBytes) }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: 1
+                        color: theme.borderSubtle
+                    }
+
+                    Label {
+                        text: qsTr("Root-to-current chain")
+                        color: theme.subtleText
+                        font.pixelSize: 11
+                        font.bold: true
+                        Layout.fillWidth: true
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 0
+                        spacing: 7
+
+                        StatRow { labelColor: theme.mutedText; labelText: qsTr("Characters"); valueText: root.countValue(PromptController.selectedChainCharacterCount) }
+                        StatRow { labelColor: theme.mutedText; labelText: qsTr("Words"); valueText: root.countValue(PromptController.selectedChainWordCount) }
+                        StatRow { labelColor: theme.mutedText; labelText: qsTr("Est. tokens"); valueText: root.countValue(PromptController.selectedChainEstimatedTokenCount) }
+                        StatRow { labelColor: theme.mutedText; labelText: qsTr("UTF-8 bytes"); valueText: root.byteValue(PromptController.selectedChainTextSizeBytes) }
+                    }
+                }
+            }
+
+            Frame {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 0
+                padding: 12
+                clip: true
+
+                background: Rectangle {
+                    radius: 12
+                    color: theme.card
+                    border.width: 1
+                    border.color: theme.border
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 8
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        PromoutIcon {
+                            Layout.preferredWidth: 14
+                            Layout.preferredHeight: 14
+                            name: "link"
+                            color: theme.icon
+                            strokeWidth: 1.6
+                        }
+
+                        Label {
+                            text: qsTr("Link Status")
+                            font.pixelSize: root.sectionTitleSize
+                            font.bold: true
+                            Layout.fillWidth: true
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 0
+                        spacing: 7
+
+                        StatRow { labelColor: theme.mutedText; labelText: qsTr("Depth"); valueText: root.statusValue(PromptController.selectedPromptDepth) }
+                        StatRow { labelColor: theme.mutedText; labelText: qsTr("Parents"); valueText: root.statusValue(PromptController.selectedParentCount) }
+                        StatRow { labelColor: theme.mutedText; labelText: qsTr("Children"); valueText: root.statusValue(PromptController.selectedDirectChildCount) }
+                        StatRow { labelColor: theme.mutedText; labelText: qsTr("Tree neighbors"); valueText: root.statusValue(PromptController.selectedNeighborCount) }
+                    }
+                }
+            }
+
+            Frame {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 0
+                Layout.preferredHeight: 270
+                padding: 12
+                clip: true
+
+                background: Rectangle {
+                    radius: 12
+                    color: theme.card
+                    border.width: 1
+                    border.color: theme.border
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 8
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        PromoutIcon {
+                            Layout.preferredWidth: 14
+                            Layout.preferredHeight: 14
+                            name: "preview"
+                            color: theme.icon
+                            strokeWidth: 1.6
+                        }
+
+                        Label {
+                            text: qsTr("Prompt Preview")
+                            font.pixelSize: root.sectionTitleSize
+                            font.bold: true
+                            Layout.fillWidth: true
+                        }
+                    }
+
+                    ScrollView {
+                        id: previewScroll
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        contentWidth: availableWidth
+                        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                        ScrollBar.vertical.policy: ScrollBar.AsNeeded
+
+                        Text {
+                            width: previewScroll.availableWidth
+                            text: root.markdownPreviewHtml(PromptController.selectedBody)
+                            textFormat: Text.RichText
+                            wrapMode: Text.WordWrap
+                            color: theme.text
+                            linkColor: theme.accent
+                            font.pixelSize: root.bodyTextSize
+                        }
+                    }
+                }
+            }
+
+            Frame {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 0
+                Layout.preferredHeight: 138
+                padding: 12
+                clip: true
+
+                background: Rectangle {
+                    radius: 12
+                    color: theme.card
+                    border.width: 1
+                    border.color: theme.border
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 8
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        PromoutIcon {
+                            Layout.preferredWidth: 14
+                            Layout.preferredHeight: 14
+                            name: "path"
+                            color: theme.icon
+                            strokeWidth: 1.6
+                        }
+
+                        Label {
+                            text: qsTr("Prompt Path")
+                            font.pixelSize: root.sectionTitleSize
+                            font.bold: true
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 0
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.preferredWidth: 0
+                        text: PromptController.hasSelection ? PromptController.selectedPromptPath : qsTr("No prompt selected")
+                        color: theme.mutedText
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 5
+                        clip: true
+                    }
+                }
+            }
+
+            Item {
+                Layout.fillHeight: true
+            }
+        }
+    }
+}
