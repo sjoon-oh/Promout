@@ -1,120 +1,66 @@
 # Promout
 
-Promout is a Qt 6 / QML desktop application for managing reusable, branching prompt assets.
+Promout is a Qt/QML desktop application for managing reusable prompts. It is designed for users who frequently work with large language models and want a local-first way to organize, branch, edit, preview, copy, import, and export prompt assets.
 
-This snapshot is a local-first MVP foundation. It uses SQLite for prompt storage, keeps the left pane as an outline-style prompt navigator, uses the central workspace as a left-to-right prompt overview, and opens prompt editing in a rounded popup editor.
+Promout treats prompts as evolving tree-structured assets. A prompt can have child variants, copied branches, persisted overview positions, metadata, and reusable clipboard/export workflows.
 
-This is not a Kate fork and does not copy Kate, Kdenlive, or other KDE source code. The current layout only follows a conventional desktop application pattern used by editor-style apps: menu bar, left tool-view/sidebar, central editing workspace, optional right status pane, and bottom status bar.
+## Features
 
-## Assumptions
+Current MVP features:
+
+- Local SQLite-backed prompt storage.
+- Prompt navigator with searchable outline-style navigation.
+- Overview graph for prompt branches.
+- Dragged overview node positions persisted in the database.
+- Popup editor for title, tags, description, and prompt body.
+- Markdown-style prompt preview in the inspector.
+- Text statistics for the current prompt and root-to-current prompt chain.
+- Link statistics such as depth, parent count, child count, and tree-neighbor count.
+- Clipboard actions:
+  - copy current prompt body
+  - copy root-to-current chain
+  - choose specific prompt parts to copy
+  - copy current prompt as Markdown
+  - copy prompt path
+- Prompt actions:
+  - create root prompt
+  - create branch
+  - duplicate as sibling
+  - delete prompt
+  - move selected prompt under another prompt
+  - copy/link a selected branch under another prompt by recursive deep copy
+- File export:
+  - export current prompt as `.txt`
+  - export current prompt as `.md`
+  - export the full SQLite database file
+- File import:
+  - replace the current local database with a selected Promout SQLite database file
+- Generated application icon and small QML vector-style UI icons.
+- Light/dark-aware blue-gray palette through `PromoutTheme.qml`.
+
+## Build requirements
+
+Assumed development environment:
 
 - Qt 6.5 or newer
 - CMake 3.21 or newer
 - C++17 compiler
-- macOS as the primary development host, with Linux and Windows as later test targets
-- SQLite via Qt's built-in `QtSql` module and SQLite driver
-- Qt Quick Dialogs support for native/platform file export dialogs
+- Ninja or another CMake-supported generator
 
-## Current MVP behavior
+Qt modules used by the application:
 
-- Conventional menu layout:
-  - `File`: new root prompt, save, discard local edits, export `.txt`, export `.md`, quit
-  - `Edit`: clipboard actions
-  - `Prompt`: branch, duplicate-as-sibling, delete. The prompt delete shortcut is `Ctrl+Shift+Backspace`, with `Meta+Shift+Backspace` also handled on macOS.
-  - `Help`: about dialog
-- Left prompt navigator:
-  - fixed-range sidebar width
-  - uses Qt Quick Controls `ListView` + `ItemDelegate` over the prompt graph projection for a stable outline-style sidebar
-  - avoids `TreeViewDelegate` for now because that path caused startup compatibility risk in the previous snapshot
-  - search text is shared with the overview highlight state
-  - right-click context menu for opening, editing, branching, duplicating, deleting, copying, moving the selected prompt under a target item, and copying/linking the selected branch under a target item
-- Main workspace:
-  - document toolbar with current prompt title/path/status on the left
-  - Prompt, Export, and Copy drop-down menus on the right
-  - center workspace is now the Overview graph; prompt editing opens in a rounded popup instead of a full-pane editor tab
-  - overview view with compact bordered nodes, top-two-tag display, wheel zoom, drag repositioning, bottom-left Auto Align, and the Promout blue/blue-gray palette
-  - bottom-left Overview quick actions create a root prompt or branch and then open the popup editor
-- Double-clicking a node in the overview selects that prompt and opens the popup editor.
-- Right-clicking an overview node opens the same node context menu as the navigator.
-- The tree remains strict-one-parent. “Copy/Link Selected Branch Here” creates an iterative deep copy of the selected prompt subtree under the target item instead of creating a true multi-parent graph edge.
-- Right inspector:
-  - text metrics: character count, word count, estimated token count, UTF-8 byte size
-  - link metrics: depth, parent count, direct child count, tree-neighbor count
-  - Markdown-style prompt preview
-  - bounded prompt path display with no horizontal scrolling
-- Clipboard workflows:
-  - copy current prompt body only
-  - copy the full root-to-current chain
-  - choose specific ancestors/current prompt parts with a checkbox dialog
-  - copy current prompt as Markdown
-  - copy the current prompt path
-- Export workflows:
-  - export current prompt body as `.txt`
-  - export current prompt with Markdown metadata/body sections as `.md`
-- The initial model is a strict tree: each prompt has at most one parent. Move changes the selected prompt's parent; Copy/Link preserves the original branch and creates a copied subtree under the chosen target.
+- Core
+- Gui
+- Qml
+- Quick
+- QuickControls2
+- QuickDialogs2
+- Sql
+- Test, only when `BUILD_TESTING` is enabled
 
-## Color palette
+## Build: Debug
 
-Promout uses `src/qml/components/PromoutTheme.qml` as a semantic QML palette layer. The palette is derived from the provided neutral gray, blue-gray, bright blue, and muted blue ramps. Components use semantic roles such as `windowColor`, `pane`, `card`, `field`, `text`, `mutedText`, `border`, `accent`, `selection`, `hover`, and `edge` instead of raw colors.
-
-The theme detects the active system appearance through `SystemPalette` and switches between light and dark variants. The dark variant uses blue-black surfaces, blue-gray borders, and a readable blue accent. The light variant uses soft blue-gray backgrounds with high-contrast dark text and the same blue accent family.
-
-## Native look-and-feel notes
-
-Promout uses Qt Quick Controls for common controls, menus, buttons, text fields, tabs, dialogs, and the navigator outline. The navigator uses `ListView` with `ItemDelegate`, which is less semantically rich than `TreeView` but more robust across Qt 6.5+ installations while still using standard Qt Quick Controls styling.
-
-The custom prompt overview is still application-specific QML UI. It should be treated as native-inspired, not as a platform-native widget.
-
-The v0.6.8 snapshot keeps this native-inspired direction and adds a Promout-specific semantic color palette derived from the supplied neutral, blue-gray, and blue ramps. The palette is applied through `PromoutTheme.qml` and supports both light and dark system appearances without relying on pure white/gray-only surfaces. Active states use a blue accent, while text/background choices keep black-and-white contrast readable.
-
-## Layout
-
-```text
-Promout/
-├── CMakeLists.txt
-├── CMakePresets.json
-├── README.md
-├── LICENSES/
-├── cmake/
-│   └── modules/
-├── data/
-│   └── icons/
-├── src/
-│   ├── CMakeLists.txt
-│   ├── main.cpp
-│   ├── core/
-│   │   ├── appcore.cpp
-│   │   └── appcore.h
-│   ├── prompt/
-│   │   ├── promptcontroller.cpp/.h
-│   │   ├── promptgraphmodel.cpp/.h
-│   │   ├── prompttreemodel.cpp/.h
-│   │   ├── promptnode.h
-│   │   └── promptrepository.cpp/.h
-│   ├── storage/
-│   │   └── databasemanager.cpp/.h
-│   └── qml/
-│       ├── Main.qml
-│       └── components/
-│           ├── CustomCopyDialog.qml
-│           ├── PromptEditPopup.qml
-│           ├── PromptEditor.qml
-│           ├── PromptInspector.qml
-│           ├── PromptMapView.qml
-│           ├── PromptNavigator.qml
-│           ├── PromoutTheme.qml
-│           ├── PromptNodeCard.qml
-│           ├── PromptOutlineView.qml
-│           └── StatusPanel.qml
-└── tests/
-    ├── CMakeLists.txt
-    ├── test_appcore.cpp
-    └── test_promptrepository.cpp
-```
-
-## Build
-
-From the project root, using the included presets:
+Using the included CMake preset:
 
 ```bash
 cmake --preset debug
@@ -130,86 +76,126 @@ cmake --build build/debug
 ctest --test-dir build/debug --output-on-failure
 ```
 
-If CMake cannot find Qt, configure with Qt's install prefix:
+If CMake cannot find Qt, pass your Qt installation prefix:
 
 ```bash
 cmake -S . -B build/debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-  -DCMAKE_PREFIX_PATH=/path/to/Qt/6.x/<compiler-or-platform>
+  -DCMAKE_PREFIX_PATH=/path/to/Qt/6.x/<platform-or-compiler>
 cmake --build build/debug
 ```
 
+## Build: Release
+
+Using the included CMake preset:
+
+```bash
+cmake --preset release
+cmake --build --preset release
+ctest --preset release
+```
+
+Equivalent explicit commands:
+
+```bash
+cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/release
+ctest --test-dir build/release --output-on-failure
+```
+
+If your local `CMakePresets.json` does not define a release preset yet, use the explicit commands above.
+
 ## Run
 
-On macOS, CMake creates an `.app` bundle. Configure can create the bundle directory and `Info.plist` before the actual executable exists, so always run the build step before opening the app.
+On macOS:
 
 ```bash
 open build/debug/src/Promout.app
 ```
 
-Or run the internal executable directly to see terminal diagnostics:
+For diagnostics, run the internal executable from Terminal:
 
 ```bash
 ./build/debug/src/Promout.app/Contents/MacOS/Promout
 ```
 
-If the Dock icon appears and then closes, run the internal executable from Terminal. A QML loading error or missing Qt runtime/plugin message will usually be printed there.
+On Linux and Windows, run the generated `Promout` executable from the corresponding CMake build output directory.
 
-If Finder says that the executable is missing, inspect the bundle:
+## Data storage
 
-```bash
-./scripts/inspect_macos_bundle.sh build/debug/src/Promout.app
-cmake --build build/debug --target Promout --verbose
-```
-
-On Linux and Windows, CMake produces the platform's normal executable output named `Promout`.
-
-## Data location
-
-Promout stores the SQLite database under Qt's `QStandardPaths::AppDataLocation` using the filename:
+Promout stores its working SQLite database using Qt's application data location with this filename:
 
 ```text
 promout.sqlite3
 ```
 
-The exact directory is platform-dependent. The UI no longer displays the full database path by default. For testing or resetting during early development, close the app and delete that database file.
+The exact directory is platform-dependent. During early development, close the application before deleting or replacing the database file.
 
-## Design notes
+Database import replaces the current local database. Export a database backup first if the current local data matters.
 
-- `src/core` contains small application-level backend logic.
-- `src/prompt` contains prompt-domain logic: tree model, graph projection model, controller, repository, and value type.
-- `src/storage` contains SQLite connection management.
-- `src/qml` contains presentation code.
-- `PromptGraphModel` exposes both the left outline projection and the center left-to-right map projection to QML.
-- `PromptTreeModel` remains in the source tree as an experimental QAbstractItemModel-based tree implementation, but it is not wired into the v0.8.0 UI path.
-- `PromptController` exposes user actions to QML and keeps QML away from direct database access.
-- `PromptRepository` owns the SQLite schema and persistence operations.
-- The copy-chain logic is intentionally in C++ so QML does not need to understand prompt ancestry or composition semantics.
-- `tests` links the backend library, so C++ logic can be tested without starting the GUI.
-- The current tree model can later be extended with a `prompt_edges` table if Promout needs true DAG/graph relationships such as reusable prompt blocks or cross-references.
-- macOS bundle identifier is currently `com.promout.app`; replace it later if you want a domain-owned reverse-DNS identifier.
+## Project layout
 
-## Dependency notes
+```text
+.
+├── CMakeLists.txt
+├── CMakePresets.json
+├── README.md
+├── PROJECT_MANIFEST.txt
+├── data/
+│   └── icons/
+├── scripts/
+├── src/
+│   ├── core/
+│   ├── prompt/
+│   ├── storage/
+│   └── qml/
+└── tests/
+```
 
-The skeleton uses Qt modules: Core, Gui, Qml, Quick, QuickControls2, QuickDialogs2, Sql, and Test for unit tests. No KDE Frameworks, Kate code, Kdenlive code, MLT, or FFmpeg is included.
+Important source areas:
 
-Check the license terms of your Qt installation before distributing a closed-source build. A common closed-source path is a commercial Qt license, or LGPL-compliant dynamic linking where applicable.
+- `src/core`: small application-level backend objects.
+- `src/prompt`: prompt domain model, controller, repository, graph projection, and tree-related logic.
+- `src/storage`: SQLite connection management.
+- `src/qml`: QML user interface.
+- `tests`: backend unit tests.
 
+## Development notes
 
-## Version 0.8.0 notes
+- QML owns presentation and interaction state.
+- C++ owns prompt operations, persistence, import/export, copy-chain logic, and model updates.
+- The current prompt structure is a strict tree. Multi-parent linking is represented by recursive branch copy, not by true graph edges.
+- Overview node positions are persisted through `map_x` and `map_y` fields in the SQLite database.
+- `Auto Align` clears persisted overview positions and returns the graph to the default layout.
 
-- The full-pane Editor tab was removed from the main workspace.
-- Prompt editing now happens in `PromptEditPopup.qml`, a rounded Qt Quick Controls `Popup` designed to feel like a small calendar-style editing bubble.
-- The center workspace remains the Overview graph.
-- New Root, New Branch, Overview double-click, and navigator context-menu `Edit…` open the popup editor.
-- The Inspector now includes current-prompt and root-to-current-chain text statistics.
-- Large counts are displayed with compact decimal units such as `4.7K` and `1.2M`.
-- The Markdown-style preview uses a compact internal rich-text renderer so headings do not dominate the preview card.
-- Database backup/export and database import/replace actions were added to the `Import` and `Export` menus.
-- A generated Promout app icon was added under `data/icons` and wired into the macOS bundle and window icon resource.
+## Version log
 
-- Overview node positions are now persisted in SQLite through `map_x` / `map_y` columns on `prompt_nodes`; dragged graph locations survive app restart.
-- `Auto Align` now clears persisted node positions and returns the Overview graph to the deterministic layout.
-- The toolbar, navigator, overview nodes, and inspector sections now use small black/white-safe QML vector-style line icons via `PromoutIcon.qml`.
-- `PromoutToolButton.qml` centralizes rounded icon + text toolbar button rendering for the header and overview action strip.
+### 0.8.0
 
-Database import replaces the current local SQLite file. Export a database backup first if the current local data matters.
+- Added persisted overview node positions in SQLite.
+- Added generated Promout app icon and small QML vector-style UI icons.
+- Added database import/export actions.
+- Added compact text statistics for current prompt and root-to-current chain.
+- Added Markdown-style prompt preview with smaller heading rendering.
+- Moved prompt editing into a rounded popup editor.
+- Kept the center workspace focused on the Overview graph.
+- Added navigator and overview context menus.
+- Added move and recursive branch copy/link actions.
+
+### 0.7.x
+
+- Added popup prompt editing.
+- Added overview-focused layout.
+- Added inspector status and preview cards.
+- Added right-click prompt actions.
+
+### 0.6.x
+
+- Added custom blue-gray palette and rounded visual design.
+- Added Overview/Editor tab experiments.
+- Added graph node dragging, zooming, and auto-align behavior.
+
+### 0.5.x and earlier
+
+- Established the initial Qt/QML/CMake project structure.
+- Added SQLite prompt persistence.
+- Added prompt navigator, prompt editor, inspector, and clipboard workflows.
