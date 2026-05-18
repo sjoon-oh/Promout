@@ -1,23 +1,28 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Window
 import Promout.Backend 1.0
 
-Popup {
+Window {
     id: root
 
     PromoutTheme {
         id: theme
     }
 
-    modal: false
-    focus: true
-    closePolicy: Popup.CloseOnEscape
-    padding: 0
-    width: Math.min(760, parent ? parent.width - 120 : 760)
-    height: Math.min(640, parent ? parent.height - 120 : 640)
-    x: parent ? Math.round((parent.width - width) / 2) : 0
-    y: parent ? Math.round((parent.height - height) / 2) : 0
+    title: qsTr("Edit Prompt")
+    visible: false
+    modality: Qt.ApplicationModal
+    flags: Qt.Dialog
+    width: 760
+    height: 640
+    minimumWidth: 620
+    minimumHeight: 520
+    transientParent: ownerWindow
+    color: theme.pane
+
+    property Window ownerWindow: null
 
     property bool loading: false
     property bool dirty: false
@@ -52,8 +57,10 @@ Popup {
         }
         loadSelectedPrompt()
         open()
-        titleField.forceActiveFocus()
-        titleField.selectAll()
+        Qt.callLater(function() {
+            titleField.forceActiveFocus()
+            titleField.selectAll()
+        })
     }
 
     function saveIfDirty() {
@@ -80,15 +87,17 @@ Popup {
         dirty = false
     }
 
-    background: Rectangle {
-        radius: 18
+    function open() {
+        visible = true
+        raise()
+        requestActivate()
+    }
+
+    Rectangle {
+        anchors.fill: parent
         color: theme.pane
         border.width: 1
         border.color: theme.border
-    }
-
-    Overlay.modal: Rectangle {
-        color: theme.dark ? "#80000000" : "#4d000000"
     }
 
     Shortcut {

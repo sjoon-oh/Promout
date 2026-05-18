@@ -1,5 +1,6 @@
 #include "core/appcore.h"
 
+#include <QCoreApplication>
 #include <QSysInfo>
 
 AppCore::AppCore(QObject *parent)
@@ -11,6 +12,11 @@ AppCore::AppCore(QObject *parent)
 QString AppCore::appName() const
 {
     return QStringLiteral("Promout");
+}
+
+QString AppCore::appVersion() const
+{
+    return QCoreApplication::applicationVersion();
 }
 
 QString AppCore::statusMessage() const

@@ -27,6 +27,9 @@ Pane {
     signal clicked(string promptId)
     signal doubleClicked(string promptId)
     signal editCurrentRequested()
+    signal deleteRequested(string promptId, string promptTitle)
+    signal restoreRequested(string promptId)
+    signal permanentDeleteRequested(string promptId, string promptTitle)
     signal nodeMoved(string promptId, int x, int y)
 
     x: nodeX
@@ -112,6 +115,7 @@ Pane {
 
         MenuItem {
             text: qsTr("Edit…")
+            visible: !PromptController.trashMode
             onTriggered: {
                 PromptController.selectPrompt(root.nodeId)
                 root.editCurrentRequested()
@@ -120,6 +124,7 @@ Pane {
         MenuSeparator {}
         MenuItem {
             text: qsTr("New Branch Here")
+            visible: !PromptController.trashMode
             onTriggered: {
                 PromptController.createBranchFromPrompt(root.nodeId)
                 root.editCurrentRequested()
@@ -127,11 +132,23 @@ Pane {
         }
         MenuItem {
             text: qsTr("Duplicate as Sibling")
+            visible: !PromptController.trashMode
             onTriggered: PromptController.duplicatePromptAsSibling(root.nodeId)
         }
         MenuItem {
-            text: qsTr("Delete")
-            onTriggered: PromptController.deletePrompt(root.nodeId)
+            text: qsTr("Move to Trash")
+            visible: !PromptController.trashMode
+            onTriggered: root.deleteRequested(root.nodeId, root.title)
+        }
+        MenuItem {
+            text: qsTr("Restore from Trash")
+            visible: PromptController.trashMode
+            onTriggered: root.restoreRequested(root.nodeId)
+        }
+        MenuItem {
+            text: qsTr("Permanently Delete")
+            visible: PromptController.trashMode
+            onTriggered: root.permanentDeleteRequested(root.nodeId, root.title)
         }
         MenuSeparator {}
         MenuItem {
@@ -153,11 +170,13 @@ Pane {
         MenuSeparator {}
         MenuItem {
             text: qsTr("Move Selected Prompt Here")
+            visible: !PromptController.trashMode
             enabled: PromptController.hasSelection && PromptController.selectedPromptId !== root.nodeId
             onTriggered: PromptController.moveSelectedPromptUnder(root.nodeId)
         }
         MenuItem {
-            text: qsTr("Copy/Link Selected Branch Here")
+            text: qsTr("Copy Branch Here")
+            visible: !PromptController.trashMode
             enabled: PromptController.hasSelection && PromptController.selectedPromptId !== root.nodeId
             onTriggered: PromptController.linkSelectedPromptBranchUnder(root.nodeId)
         }

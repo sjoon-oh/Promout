@@ -13,6 +13,9 @@ Pane {
 
     signal promptOpened()
     signal editCurrentRequested()
+    signal promptDeleteRequested(string promptId, string promptTitle)
+    signal promptRestoreRequested(string promptId)
+    signal promptPermanentDeleteRequested(string promptId, string promptTitle)
 
     property real zoom: 1.0
     readonly property real minimumZoom: 0.55
@@ -96,9 +99,14 @@ Pane {
                         onClicked: promptId => PromptController.selectPrompt(promptId)
                         onDoubleClicked: promptId => {
                             PromptController.selectPrompt(promptId)
-                            root.promptOpened()
+                            if (!PromptController.trashMode) {
+                                root.promptOpened()
+                            }
                         }
                         onEditCurrentRequested: root.editCurrentRequested()
+                        onDeleteRequested: (promptId, promptTitle) => root.promptDeleteRequested(promptId, promptTitle)
+                        onRestoreRequested: promptId => root.promptRestoreRequested(promptId)
+                        onPermanentDeleteRequested: (promptId, promptTitle) => root.promptPermanentDeleteRequested(promptId, promptTitle)
                         onNodeMoved: (promptId, x, y) => PromptController.movePromptInOverview(promptId, x, y)
                     }
                 }
@@ -129,6 +137,7 @@ Pane {
                 iconColor: theme.icon
                 iconSize: 14
                 font.pixelSize: 12
+                enabled: !PromptController.trashMode
                 onClicked: {
                     PromptController.createRootPrompt()
                     edgeCanvas.requestPaint()
@@ -149,7 +158,7 @@ Pane {
                 iconName: "branch"
                 iconColor: theme.icon
                 iconSize: 14
-                enabled: PromptController.hasSelection
+                enabled: PromptController.hasSelection && !PromptController.trashMode
                 font.pixelSize: 12
                 onClicked: {
                     PromptController.createBranchFromSelected()

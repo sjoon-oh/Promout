@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Window
 import Promout.Backend 1.0
 
 Pane {
@@ -17,12 +18,33 @@ Pane {
     readonly property int sectionTitleSize: 13
     readonly property int bodyTextSize: 13
     readonly property int headingTextSize: 14
+    property var revisionItems: []
+    property var selectedRevisionDetails: ({})
+    property Window ownerWindow: null
+
+    function refreshRevisionItems() {
+        revisionItems = PromptController.hasSelection ? PromptController.selectedPromptRevisions() : []
+    }
+
+    function openRevisionDetails(revisionId) {
+        selectedRevisionDetails = PromptController.revisionDetails(revisionId)
+        revisionDetailsWindow.open()
+    }
+
 
     background: Rectangle {
         radius: 12
         color: theme.pane
         border.width: 1
         border.color: theme.border
+    }
+
+    Component.onCompleted: refreshRevisionItems()
+
+    Connections {
+        target: PromptController
+        function onSelectedPromptChanged() { root.refreshRevisionItems() }
+        function onRevisionHistoryChanged() { root.refreshRevisionItems() }
     }
 
     function statusValue(value) {
@@ -416,6 +438,120 @@ Pane {
             Frame {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 0
+                Layout.preferredHeight: 214
+                padding: 12
+                clip: true
+
+                background: Rectangle {
+                    radius: 12
+                    color: theme.card
+                    border.width: 1
+                    border.color: theme.border
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 8
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        PromoutIcon {
+                            Layout.preferredWidth: 14
+                            Layout.preferredHeight: 14
+                            name: "history"
+                            color: theme.icon
+                            strokeWidth: 1.6
+                        }
+
+                        Label {
+                            text: qsTr("Revision History")
+                            font.pixelSize: root.sectionTitleSize
+                            font.bold: true
+                            Layout.fillWidth: true
+                        }
+
+                        Label {
+                            text: PromptController.hasSelection ? PromptController.compactCount(root.revisionItems.length) : qsTr("—")
+                            color: theme.mutedText
+                            font.pixelSize: 11
+                        }
+                    }
+
+                    Label {
+                        visible: root.revisionItems.length === 0
+                        text: PromptController.hasSelection ? qsTr("No saved revisions yet.") : qsTr("Select a prompt to view revisions.")
+                        color: theme.mutedText
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+
+                    ListView {
+                        visible: root.revisionItems.length > 0
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        spacing: 6
+                        model: root.revisionItems
+
+                        delegate: Rectangle {
+                            width: ListView.view.width
+                            height: 58
+                            radius: 10
+                            color: theme.field
+                            border.width: 1
+                            border.color: theme.borderSubtle
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.margins: 8
+                                spacing: 8
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+
+                                    Label {
+                                        text: modelData.changeSummary.length > 0 ? modelData.changeSummary : qsTr("Saved previous state")
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                        color: theme.text
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+
+                                    Label {
+                                        text: modelData.createdAt
+                                        font.pixelSize: 10
+                                        color: theme.subtleText
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+
+                                    Label {
+                                        text: modelData.title
+                                        font.pixelSize: 10
+                                        color: theme.mutedText
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+                                }
+
+                                Button {
+                                    text: qsTr("View")
+                                    implicitHeight: 28
+                                    onClicked: root.openRevisionDetails(modelData.id)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Frame {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 0
                 Layout.preferredHeight: 138
                 padding: 12
                 clip: true
@@ -470,4 +606,166 @@ Pane {
             }
         }
     }
+
+    Window {
+        id: revisionDetailsWindow
+
+        title: qsTr("Revision Details")
+        visible: false
+        width: 820
+        height: 600
+        minimumWidth: 680
+        minimumHeight: 460
+        modality: Qt.ApplicationModal
+        flags: Qt.Dialog
+        transientParent: root.ownerWindow
+        color: theme.pane
+
+        function open() {
+            visible = true
+            raise()
+            requestActivate()
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            color: theme.pane
+            border.width: 1
+            border.color: theme.border
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 14
+            spacing: 10
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+
+                    Label {
+                        text: revisionDetailsWindow.title
+                        color: theme.text
+                        font.pixelSize: 17
+                        font.bold: true
+                        Layout.fillWidth: true
+                    }
+
+                    Label {
+                        text: root.selectedRevisionDetails.createdAt
+                              ? qsTr("Saved at %1 · %2").arg(root.selectedRevisionDetails.createdAt).arg(root.selectedRevisionDetails.changeSummary)
+                              : qsTr("No revision selected")
+                        color: theme.mutedText
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                }
+
+                Button {
+                    text: qsTr("Close")
+                    onClicked: revisionDetailsWindow.close()
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 10
+
+                Frame {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    padding: 8
+                    background: Rectangle {
+                        radius: 10
+                        color: theme.card
+                        border.width: 1
+                        border.color: theme.borderSubtle
+                    }
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        spacing: 6
+
+                        Label {
+                            text: qsTr("Current")
+                            font.bold: true
+                            color: theme.text
+                        }
+
+                        TextArea {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            readOnly: true
+                            wrapMode: TextEdit.WordWrap
+                            text: PromptController.selectedBody
+                            color: theme.text
+                            background: Rectangle {
+                                radius: 8
+                                color: theme.field
+                                border.width: 1
+                                border.color: theme.borderSubtle
+                            }
+                        }
+                    }
+                }
+
+                Frame {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    padding: 8
+                    background: Rectangle {
+                        radius: 10
+                        color: theme.card
+                        border.width: 1
+                        border.color: theme.borderSubtle
+                    }
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        spacing: 6
+
+                        Label {
+                            text: qsTr("Revision")
+                            font.bold: true
+                            color: theme.text
+                        }
+
+                        TextArea {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            readOnly: true
+                            wrapMode: TextEdit.WordWrap
+                            text: root.selectedRevisionDetails.body ? root.selectedRevisionDetails.body : ""
+                            color: theme.text
+                            background: Rectangle {
+                                radius: 8
+                                color: theme.field
+                                border.width: 1
+                                border.color: theme.borderSubtle
+                            }
+                        }
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                Button {
+                    text: qsTr("Restore Revision")
+                    enabled: root.selectedRevisionDetails.id !== undefined && root.selectedRevisionDetails.id.length > 0 && !PromptController.trashMode
+                    onClicked: {
+                        PromptController.restoreRevision(root.selectedRevisionDetails.id)
+                        revisionDetailsWindow.close()
+                    }
+                }
+            }
+        }
+    }
+
 }

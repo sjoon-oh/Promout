@@ -126,6 +126,16 @@ Item {
                 ctx.bezierCurveTo(x(0.70), y(0.25), x(0.30), y(0.75), x(0.70), y(0.72))
                 ctx.stroke()
                 break
+            case "history":
+                circle(x(0.50), y(0.50), s * 0.34, false)
+                line(x(0.50), y(0.50), x(0.50), y(0.30))
+                line(x(0.50), y(0.50), x(0.64), y(0.60))
+                ctx.beginPath()
+                ctx.moveTo(x(0.25), y(0.28))
+                ctx.lineTo(x(0.25), y(0.12))
+                ctx.lineTo(x(0.40), y(0.20))
+                ctx.stroke()
+                break
             case "import":
                 line(x(0.50), y(0.16), x(0.50), y(0.58))
                 line(x(0.34), y(0.42), x(0.50), y(0.58))

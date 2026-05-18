@@ -1,4 +1,5 @@
 #include "prompt/promptcontroller.h"
+#include "prompt/promptmarkdownworkspace.h"
 #include "prompt/prompttreemodel.h"
 
 #include <QClipboard>
@@ -14,6 +15,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
+#include <utility>
 
 namespace
 {
@@ -93,6 +96,27 @@ QString appendDatabaseExtension(QString path)
         return path;
     }
     return path + QStringLiteral(".sqlite3");
+}
+
+QString localFolderPathFromUrl(const QUrl &folder_url)
+{
+    if (!folder_url.isValid()) {
+        return QString();
+    }
+    return folder_url.toLocalFile();
+}
+
+QString importSummaryText(const PromptMarkdownWorkspace::ImportResult &result)
+{
+    QStringList parts;
+    parts << QStringLiteral("created %1").arg(result.created);
+    if (result.conflicts > 0) {
+        parts << QStringLiteral("conflicts %1").arg(result.conflicts);
+    }
+    if (result.skipped > 0) {
+        parts << QStringLiteral("skipped %1").arg(result.skipped);
+    }
+    return parts.join(QStringLiteral(", "));
 }
 } // namespace
 
@@ -245,6 +269,51 @@ int PromptController::promptCount() const
     return prompt_count_;
 }
 
+int PromptController::databaseSchemaVersion() const
+{
+    return database_schema_version_;
+}
+
+int PromptController::trashCount() const
+{
+    return trash_count_;
+}
+
+bool PromptController::trashMode() const
+{
+    return trash_mode_;
+}
+
+bool PromptController::canUndo() const
+{
+    return !undo_stack_.isEmpty();
+}
+
+bool PromptController::canRedo() const
+{
+    return !redo_stack_.isEmpty();
+}
+
+QString PromptController::undoText() const
+{
+    return undo_stack_.isEmpty() ? QString() : undo_stack_.last().text;
+}
+
+QString PromptController::redoText() const
+{
+    return redo_stack_.isEmpty() ? QString() : redo_stack_.last().text;
+}
+
+int PromptController::selectedRevisionCount() const
+{
+    if (repository_ == nullptr || selected_prompt_id_.isEmpty()) {
+        return 0;
+    }
+    QString error_message;
+    const QVector<PromptRevision> revisions = repository_->loadRevisions(selected_prompt_id_, &error_message);
+    return error_message.isEmpty() ? revisions.size() : 0;
+}
+
 bool PromptController::load()
 {
     if (repository_ == nullptr || graph_model_ == nullptr) {
@@ -261,16 +330,76 @@ bool PromptController::load()
         reportError(QStringLiteral("Could not initialize SQLite schema: %1").arg(error_message));
         return false;
     }
+    const int loaded_schema_version = repository_->schemaVersion(&error_message);
+    if (loaded_schema_version < 0) {
+        reportError(QStringLiteral("Could not read SQLite schema version: %1").arg(error_message));
+        return false;
+    }
+    if (database_schema_version_ != loaded_schema_version) {
+        database_schema_version_ = loaded_schema_version;
+        Q_EMIT databaseSchemaVersionChanged();
+    }
     if (!repository_->seedIfEmpty(&error_message)) {
         reportError(QStringLiteral("Could not seed initial prompts: %1").arg(error_message));
         return false;
     }
 
+    refreshCounts();
     const bool loaded = refreshAndSelect(QString());
     if (loaded) {
         Q_EMIT userMessage(QStringLiteral("Loaded local SQLite prompt database."));
     }
     return loaded;
+}
+
+void PromptController::showLibrary()
+{
+    if (!trash_mode_) {
+        return;
+    }
+    trash_mode_ = false;
+    Q_EMIT trashModeChanged();
+    refreshAndSelect(QString());
+}
+
+void PromptController::showTrash()
+{
+    if (trash_mode_) {
+        return;
+    }
+    trash_mode_ = true;
+    Q_EMIT trashModeChanged();
+    refreshAndSelect(QString());
+}
+
+void PromptController::undo()
+{
+    if (undo_stack_.isEmpty()) {
+        return;
+    }
+    UndoCommand command = undo_stack_.takeLast();
+    if (runUndoCommand(command, false)) {
+        redo_stack_.push_back(command);
+        Q_EMIT undoRedoChanged();
+    } else {
+        undo_stack_.push_back(command);
+        Q_EMIT undoRedoChanged();
+    }
+}
+
+void PromptController::redo()
+{
+    if (redo_stack_.isEmpty()) {
+        return;
+    }
+    UndoCommand command = redo_stack_.takeLast();
+    if (runUndoCommand(command, true)) {
+        undo_stack_.push_back(command);
+        Q_EMIT undoRedoChanged();
+    } else {
+        redo_stack_.push_back(command);
+        Q_EMIT undoRedoChanged();
+    }
 }
 
 void PromptController::selectPrompt(const QString &id)
@@ -304,6 +433,28 @@ void PromptController::createRootPrompt()
         reportError(QStringLiteral("Could not create root prompt: %1").arg(error_message));
         return;
     }
+
+    const PromptNode created_node = *node;
+    pushUndoCommand(UndoCommand{
+        QStringLiteral("Create Root Prompt"),
+        [this, id = created_node.id](QString *error) { return repository_->permanentlyRemoveNode(id, error); },
+        [this, created_node](QString *error) {
+            return repository_->createNodeWithMetadata(created_node.id,
+                                                       created_node.parent_id,
+                                                       created_node.title,
+                                                       created_node.body,
+                                                       created_node.description,
+                                                       created_node.tags,
+                                                       created_node.sort_order,
+                                                       created_node.map_x,
+                                                       created_node.map_y,
+                                                       created_node.created_at,
+                                                       created_node.updated_at,
+                                                       error).has_value();
+        },
+        []() { return QString(); },
+        [id = created_node.id]() { return id; }
+    });
 
     if (refreshAndSelect(node->id)) {
         Q_EMIT userMessage(QStringLiteral("Created root prompt."));
@@ -345,6 +496,28 @@ void PromptController::createBranchFromPrompt(const QString &id)
         return;
     }
 
+    const PromptNode created_node = *node;
+    pushUndoCommand(UndoCommand{
+        QStringLiteral("Create Branch"),
+        [this, id = created_node.id](QString *error) { return repository_->permanentlyRemoveNode(id, error); },
+        [this, created_node](QString *error) {
+            return repository_->createNodeWithMetadata(created_node.id,
+                                                       created_node.parent_id,
+                                                       created_node.title,
+                                                       created_node.body,
+                                                       created_node.description,
+                                                       created_node.tags,
+                                                       created_node.sort_order,
+                                                       created_node.map_x,
+                                                       created_node.map_y,
+                                                       created_node.created_at,
+                                                       created_node.updated_at,
+                                                       error).has_value();
+        },
+        [parent_id = created_node.parent_id]() { return parent_id; },
+        [id = created_node.id]() { return id; }
+    });
+
     if (refreshAndSelect(node->id)) {
         Q_EMIT userMessage(QStringLiteral("Created branch from %1.").arg(parent_node->title));
     }
@@ -385,6 +558,28 @@ void PromptController::duplicatePromptAsSibling(const QString &id)
         return;
     }
 
+    const PromptNode created_node = *duplicate;
+    pushUndoCommand(UndoCommand{
+        QStringLiteral("Duplicate Prompt"),
+        [this, id = created_node.id](QString *error) { return repository_->permanentlyRemoveNode(id, error); },
+        [this, created_node](QString *error) {
+            return repository_->createNodeWithMetadata(created_node.id,
+                                                       created_node.parent_id,
+                                                       created_node.title,
+                                                       created_node.body,
+                                                       created_node.description,
+                                                       created_node.tags,
+                                                       created_node.sort_order,
+                                                       created_node.map_x,
+                                                       created_node.map_y,
+                                                       created_node.created_at,
+                                                       created_node.updated_at,
+                                                       error).has_value();
+        },
+        [parent_id = created_node.parent_id]() { return parent_id; },
+        [id = created_node.id]() { return id; }
+    });
+
     if (refreshAndSelect(duplicate->id)) {
         Q_EMIT userMessage(QStringLiteral("Duplicated %1 as a sibling.").arg(selected_node->title));
     }
@@ -400,13 +595,46 @@ void PromptController::saveSelectedPrompt(const QString &title,
         return;
     }
 
+    const auto before = graph_model_ == nullptr ? std::optional<PromptNode>() : graph_model_->nodeById(selected_prompt_id_);
+    if (!before.has_value()) {
+        reportError(QStringLiteral("The selected prompt no longer exists."));
+        return;
+    }
+
+    const QString id = selected_prompt_id_;
+    const QString new_title = title.trimmed().isEmpty() ? QStringLiteral("Untitled prompt") : title.trimmed();
+    const QString new_body = body;
+    const QString new_description = description;
+    const QString new_tags = tags;
+
     QString error_message;
-    if (!repository_->updateNode(selected_prompt_id_, title, body, description, tags, &error_message)) {
+    if (!repository_->updateNode(id, new_title, new_body, new_description, new_tags, &error_message)) {
         reportError(QStringLiteral("Could not save prompt: %1").arg(error_message));
         return;
     }
 
-    if (refreshAndSelect(selected_prompt_id_)) {
+    if (before->title != new_title || before->body != new_body || before->description != new_description || before->tags != new_tags) {
+        const PromptNode previous_node = *before;
+        pushUndoCommand(UndoCommand{
+            QStringLiteral("Edit Prompt"),
+            [this, previous_node](QString *error) {
+                return repository_->updateNode(previous_node.id,
+                                               previous_node.title,
+                                               previous_node.body,
+                                               previous_node.description,
+                                               previous_node.tags,
+                                               error);
+            },
+            [this, id, new_title, new_body, new_description, new_tags](QString *error) {
+                return repository_->updateNode(id, new_title, new_body, new_description, new_tags, error);
+            },
+            [id]() { return id; },
+            [id]() { return id; }
+        });
+    }
+
+    if (refreshAndSelect(id)) {
+        Q_EMIT revisionHistoryChanged();
         Q_EMIT userMessage(QStringLiteral("Saved %1.").arg(selected_title_));
     }
 }
@@ -438,14 +666,86 @@ void PromptController::deletePrompt(const QString &id)
     const QString fallback_id = selected_node.has_value() ? selected_node->parent_id : QString();
 
     QString error_message;
-    if (!repository_->removeNode(deleting_id, &error_message)) {
-        reportError(QStringLiteral("Could not delete prompt: %1").arg(error_message));
+    if (!repository_->trashNode(deleting_id, &error_message)) {
+        reportError(QStringLiteral("Could not move prompt to Trash: %1").arg(error_message));
         return;
     }
 
+    pushUndoCommand(UndoCommand{
+        QStringLiteral("Move Prompt to Trash"),
+        [this, deleting_id](QString *error) { return repository_->restoreNode(deleting_id, error); },
+        [this, deleting_id](QString *error) { return repository_->trashNode(deleting_id, error); },
+        [deleting_id]() { return deleting_id; },
+        [fallback_id]() { return fallback_id; }
+    });
+
+    refreshCounts();
     if (refreshAndSelect(fallback_id)) {
-        Q_EMIT userMessage(QStringLiteral("Deleted %1.").arg(deleting_title));
+        Q_EMIT userMessage(QStringLiteral("Moved %1 to Trash.").arg(deleting_title));
     }
+}
+
+void PromptController::restorePrompt(const QString &id)
+{
+    if (repository_ == nullptr || id.isEmpty()) {
+        reportError(QStringLiteral("No trashed prompt is selected."));
+        return;
+    }
+
+    QString error_message;
+    if (!repository_->restoreNode(id, &error_message)) {
+        reportError(QStringLiteral("Could not restore prompt: %1").arg(error_message));
+        return;
+    }
+
+    pushUndoCommand(UndoCommand{
+        QStringLiteral("Restore Prompt"),
+        [this, id](QString *error) { return repository_->trashNode(id, error); },
+        [this, id](QString *error) { return repository_->restoreNode(id, error); },
+        [id]() { return id; },
+        [id]() { return id; },
+        true,
+        false
+    });
+
+    const bool was_trash_mode = trash_mode_;
+    trash_mode_ = false;
+    if (was_trash_mode) {
+        Q_EMIT trashModeChanged();
+    }
+    refreshCounts();
+    if (refreshAndSelect(id)) {
+        Q_EMIT userMessage(QStringLiteral("Restored prompt from Trash."));
+    }
+}
+
+void PromptController::permanentlyDeletePrompt(const QString &id)
+{
+    if (repository_ == nullptr || id.isEmpty()) {
+        reportError(QStringLiteral("No trashed prompt is selected."));
+        return;
+    }
+
+    QString error_message;
+    if (!repository_->permanentlyRemoveNode(id, &error_message)) {
+        reportError(QStringLiteral("Could not permanently delete prompt: %1").arg(error_message));
+        return;
+    }
+
+    refreshCounts();
+    if (refreshAndSelect(QString())) {
+        Q_EMIT userMessage(QStringLiteral("Permanently deleted prompt."));
+    }
+}
+
+int PromptController::subtreeCount(const QString &id) const
+{
+    if (repository_ == nullptr || id.isEmpty()) {
+        return 0;
+    }
+    QString error_message;
+    const int count = repository_->subtreeCount(id, &error_message);
+    return count < 0 ? 0 : count;
 }
 
 void PromptController::copySelectedPromptToClipboard()
@@ -579,13 +879,23 @@ void PromptController::moveSelectedPromptUnder(const QString &new_parent_id)
         reportError(QStringLiteral("The selected or target prompt no longer exists."));
         return;
     }
+    const QString moving_id = selected_prompt_id_;
+    const QString old_parent_id = moving_node->parent_id;
     QString error_message;
-    if (!repository_->updateNodeParent(selected_prompt_id_, new_parent_id, &error_message)) {
+    if (!repository_->updateNodeParent(moving_id, new_parent_id, &error_message)) {
         reportError(QStringLiteral("Could not move prompt: %1").arg(error_message));
         return;
     }
 
-    if (refreshAndSelect(selected_prompt_id_)) {
+    pushUndoCommand(UndoCommand{
+        QStringLiteral("Move Prompt"),
+        [this, moving_id, old_parent_id](QString *error) { return repository_->updateNodeParent(moving_id, old_parent_id, error); },
+        [this, moving_id, new_parent_id](QString *error) { return repository_->updateNodeParent(moving_id, new_parent_id, error); },
+        [moving_id]() { return moving_id; },
+        [moving_id]() { return moving_id; }
+    });
+
+    if (refreshAndSelect(moving_id)) {
         Q_EMIT userMessage(QStringLiteral("Moved %1 under %2.").arg(moving_node->title, parent_node->title));
     }
 }
@@ -615,15 +925,41 @@ void PromptController::linkSelectedPromptBranchUnder(const QString &new_parent_i
         reportError(QStringLiteral("The selected or target prompt no longer exists."));
         return;
     }
+    const QString source_id = selected_prompt_id_;
+    auto copied_root_id = std::make_shared<QString>();
     QString error_message;
-    const auto linked_root = copySubtreeUnder(selected_prompt_id_, new_parent_id, &error_message);
+    const auto linked_root = repository_->copySubtree(source_id,
+                                                      new_parent_id,
+                                                      QStringLiteral("%1 Linked Copy").arg(source_node->title),
+                                                      &error_message);
     if (!linked_root.has_value()) {
-        reportError(QStringLiteral("Could not link prompt branch: %1").arg(error_message));
+        reportError(QStringLiteral("Could not copy prompt branch: %1").arg(error_message));
         return;
     }
+    *copied_root_id = linked_root->id;
+
+    pushUndoCommand(UndoCommand{
+        QStringLiteral("Copy Branch"),
+        [this, copied_root_id](QString *error) {
+            return !copied_root_id->isEmpty() && repository_->permanentlyRemoveNode(*copied_root_id, error);
+        },
+        [this, source_id, new_parent_id, source_title = source_node->title, copied_root_id](QString *error) {
+            const auto copied = repository_->copySubtree(source_id,
+                                                        new_parent_id,
+                                                        QStringLiteral("%1 Linked Copy").arg(source_title),
+                                                        error);
+            if (!copied.has_value()) {
+                return false;
+            }
+            *copied_root_id = copied->id;
+            return true;
+        },
+        [new_parent_id]() { return new_parent_id; },
+        [copied_root_id]() { return *copied_root_id; }
+    });
 
     if (refreshAndSelect(linked_root->id)) {
-        Q_EMIT userMessage(QStringLiteral("Copied %1 as a linked branch under %2.").arg(source_node->title, parent_node->title));
+        Q_EMIT userMessage(QStringLiteral("Copied %1 as a branch under %2.").arg(source_node->title, parent_node->title));
     }
 }
 
@@ -641,10 +977,32 @@ void PromptController::movePromptInOverview(const QString &id, int x, int y)
     const int bounded_x = std::max(0, x);
     const int bounded_y = std::max(0, y);
     QString error_message;
+    const auto before_node = graph_model_->nodeById(id);
+    if (!before_node.has_value()) {
+        reportError(QStringLiteral("The prompt no longer exists."));
+        return;
+    }
+    if (before_node->map_x == bounded_x && before_node->map_y == bounded_y) {
+        graph_model_->moveNode(id, bounded_x, bounded_y);
+        return;
+    }
+
     if (!repository_->updateNodeMapPosition(id, bounded_x, bounded_y, &error_message)) {
         reportError(QStringLiteral("Could not save overview position: %1").arg(error_message));
         return;
     }
+
+    pushUndoCommand(UndoCommand{
+        QStringLiteral("Move Prompt in Overview"),
+        [this, id, old_x = before_node->map_x, old_y = before_node->map_y](QString *error) {
+            return repository_->updateNodeMapPosition(id, old_x, old_y, error);
+        },
+        [this, id, bounded_x, bounded_y](QString *error) {
+            return repository_->updateNodeMapPosition(id, bounded_x, bounded_y, error);
+        },
+        [id]() { return id; },
+        [id]() { return id; }
+    });
 
     graph_model_->moveNode(id, bounded_x, bounded_y);
 }
@@ -703,29 +1061,154 @@ void PromptController::exportSelectedPromptToFile(const QUrl &file_url, const QS
         return;
     }
 
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
-        reportError(QStringLiteral("Could not open export file: %1").arg(file.errorString()));
-        return;
-    }
-
-    QTextStream stream(&file);
-    stream.setEncoding(QStringConverter::Utf8);
     if (normalized_format == QStringLiteral("markdown")) {
-        stream << composeMarkdownForNode(*selected_node);
+        QString error_message;
+        if (!PromptMarkdownWorkspace::exportPromptToFile(*selected_node, path, &error_message)) {
+            reportError(QStringLiteral("Could not export Markdown prompt: %1").arg(error_message));
+            return;
+        }
     } else {
-        stream << selected_node->body;
-    }
-    stream.flush();
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+            reportError(QStringLiteral("Could not open export file: %1").arg(file.errorString()));
+            return;
+        }
 
-    if (file.error() != QFileDevice::NoError) {
-        reportError(QStringLiteral("Could not write export file: %1").arg(file.errorString()));
-        return;
+        QTextStream stream(&file);
+        stream.setEncoding(QStringConverter::Utf8);
+        stream << selected_node->body;
+        stream.flush();
+
+        if (file.error() != QFileDevice::NoError) {
+            reportError(QStringLiteral("Could not write export file: %1").arg(file.errorString()));
+            return;
+        }
     }
 
     Q_EMIT userMessage(QStringLiteral("Exported %1 to %2.").arg(selected_node->title, path));
 }
 
+void PromptController::exportMarkdownLibraryToFolder(const QUrl &folder_url)
+{
+    if (graph_model_ == nullptr) {
+        reportError(QStringLiteral("Prompt model is not initialized."));
+        return;
+    }
+    const QString path = localFolderPathFromUrl(folder_url);
+    if (path.isEmpty()) {
+        reportError(QStringLiteral("Only local Markdown folder exports are supported."));
+        return;
+    }
+
+    QString error_message;
+    if (!PromptMarkdownWorkspace::exportLibraryToFolder(graph_model_->nodes(), path, &error_message)) {
+        reportError(QStringLiteral("Could not export Markdown workspace: %1").arg(error_message));
+        return;
+    }
+    Q_EMIT userMessage(QStringLiteral("Exported Markdown workspace to %1.").arg(path));
+}
+
+void PromptController::exportSelectedSubtreeToMarkdownFolder(const QUrl &folder_url)
+{
+    if (graph_model_ == nullptr || !hasSelection()) {
+        reportError(QStringLiteral("No prompt is selected."));
+        return;
+    }
+    const QString path = localFolderPathFromUrl(folder_url);
+    if (path.isEmpty()) {
+        reportError(QStringLiteral("Only local Markdown folder exports are supported."));
+        return;
+    }
+
+    QString error_message;
+    if (!PromptMarkdownWorkspace::exportSubtreeToFolder(graph_model_->nodes(), selected_prompt_id_, path, &error_message)) {
+        reportError(QStringLiteral("Could not export Markdown subtree: %1").arg(error_message));
+        return;
+    }
+    Q_EMIT userMessage(QStringLiteral("Exported selected subtree to %1.").arg(path));
+}
+
+void PromptController::importMarkdownFolderMerge(const QUrl &folder_url)
+{
+    if (repository_ == nullptr) {
+        reportError(QStringLiteral("Prompt repository is not initialized."));
+        return;
+    }
+    const QString path = localFolderPathFromUrl(folder_url);
+    if (path.isEmpty()) {
+        reportError(QStringLiteral("Only local Markdown folder imports are supported."));
+        return;
+    }
+
+    QString error_message;
+    const PromptMarkdownWorkspace::ImportResult result = PromptMarkdownWorkspace::importFolder(
+        path, *repository_, PromptMarkdownWorkspace::ImportMode::MergeLibrary, QString(), &error_message);
+    if (!error_message.isEmpty()) {
+        reportError(QStringLiteral("Could not import Markdown workspace: %1").arg(error_message));
+        return;
+    }
+    if (refreshAndSelect(result.first_created_id)) {
+        Q_EMIT userMessage(QStringLiteral("Imported Markdown workspace (%1)." ).arg(importSummaryText(result)));
+    }
+}
+
+void PromptController::importMarkdownFolderUnderSelected(const QUrl &folder_url)
+{
+    if (repository_ == nullptr || !hasSelection()) {
+        reportError(QStringLiteral("No target prompt is selected."));
+        return;
+    }
+    const QString path = localFolderPathFromUrl(folder_url);
+    if (path.isEmpty()) {
+        reportError(QStringLiteral("Only local Markdown folder imports are supported."));
+        return;
+    }
+
+    QString error_message;
+    const PromptMarkdownWorkspace::ImportResult result = PromptMarkdownWorkspace::importFolder(
+        path, *repository_, PromptMarkdownWorkspace::ImportMode::ImportUnderParent, selected_prompt_id_, &error_message);
+    if (!error_message.isEmpty()) {
+        reportError(QStringLiteral("Could not import Markdown workspace: %1").arg(error_message));
+        return;
+    }
+    if (refreshAndSelect(result.first_created_id.isEmpty() ? selected_prompt_id_ : result.first_created_id)) {
+        Q_EMIT userMessage(QStringLiteral("Imported Markdown workspace under selected prompt (%1)." ).arg(importSummaryText(result)));
+    }
+}
+
+void PromptController::replaceLibraryWithMarkdownFolder(const QUrl &folder_url)
+{
+    if (repository_ == nullptr) {
+        reportError(QStringLiteral("Prompt repository is not initialized."));
+        return;
+    }
+    const QString path = localFolderPathFromUrl(folder_url);
+    if (path.isEmpty()) {
+        reportError(QStringLiteral("Only local Markdown folder imports are supported."));
+        return;
+    }
+
+    QString backup_error;
+    const QString backup_path = repository_->databasePath() + QStringLiteral(".before-markdown-import");
+    if (!repository_->databasePath().isEmpty()) {
+        repository_->exportDatabaseToFile(backup_path, &backup_error);
+    }
+
+    QString error_message;
+    const PromptMarkdownWorkspace::ImportResult result = PromptMarkdownWorkspace::importFolder(
+        path, *repository_, PromptMarkdownWorkspace::ImportMode::ReplaceLibrary, QString(), &error_message);
+    if (!error_message.isEmpty()) {
+        reportError(QStringLiteral("Could not replace library from Markdown workspace: %1").arg(error_message));
+        return;
+    }
+    clearUndoRedo();
+    trash_mode_ = false;
+    Q_EMIT trashModeChanged();
+    if (refreshAndSelect(result.first_created_id)) {
+        Q_EMIT userMessage(QStringLiteral("Replaced library from Markdown workspace (%1). Backup: %2")
+                               .arg(importSummaryText(result), backup_path));
+    }
+}
 
 void PromptController::exportDatabaseToFile(const QUrl &file_url)
 {
@@ -776,6 +1259,15 @@ void PromptController::importDatabaseFromFile(const QUrl &file_url)
         return;
     }
 
+    const int imported_schema_version = repository_->schemaVersion(&error_message);
+    if (imported_schema_version >= 0 && database_schema_version_ != imported_schema_version) {
+        database_schema_version_ = imported_schema_version;
+        Q_EMIT databaseSchemaVersionChanged();
+    }
+
+    clearUndoRedo();
+    trash_mode_ = false;
+    Q_EMIT trashModeChanged();
     if (refreshAndSelect(QString())) {
         Q_EMIT userMessage(QStringLiteral("Imported database from %1.").arg(path));
     }
@@ -824,6 +1316,106 @@ void PromptController::copyPromptSelectionToClipboard(const QStringList &ids)
     copyTextToClipboard(text, QStringLiteral("Copied %1 selected prompt parts to clipboard.").arg(selected_nodes.size()));
 }
 
+QVariantList PromptController::selectedPromptRevisions() const
+{
+    QVariantList items;
+    if (repository_ == nullptr || selected_prompt_id_.isEmpty()) {
+        return items;
+    }
+
+    QString error_message;
+    const QVector<PromptRevision> revisions = repository_->loadRevisions(selected_prompt_id_, &error_message);
+    if (!error_message.isEmpty()) {
+        return items;
+    }
+
+    items.reserve(revisions.size());
+    for (const PromptRevision &revision : revisions) {
+        QVariantMap item;
+        item.insert(QStringLiteral("id"), revision.id);
+        item.insert(QStringLiteral("promptId"), revision.prompt_id);
+        item.insert(QStringLiteral("title"), revision.title);
+        item.insert(QStringLiteral("createdAt"), revision.created_at);
+        item.insert(QStringLiteral("changeSummary"), revision.change_summary);
+        item.insert(QStringLiteral("bodyPreview"), bodyPreview(revision.body));
+        item.insert(QStringLiteral("tags"), revision.tags);
+        items.push_back(item);
+    }
+    return items;
+}
+
+QVariantMap PromptController::revisionDetails(const QString &revision_id) const
+{
+    QVariantMap details;
+    if (repository_ == nullptr || revision_id.isEmpty()) {
+        return details;
+    }
+
+    QString error_message;
+    const auto revision = repository_->loadRevision(revision_id, &error_message);
+    if (!revision.has_value()) {
+        return details;
+    }
+
+    details.insert(QStringLiteral("id"), revision->id);
+    details.insert(QStringLiteral("promptId"), revision->prompt_id);
+    details.insert(QStringLiteral("title"), revision->title);
+    details.insert(QStringLiteral("body"), revision->body);
+    details.insert(QStringLiteral("description"), revision->description);
+    details.insert(QStringLiteral("tags"), revision->tags);
+    details.insert(QStringLiteral("createdAt"), revision->created_at);
+    details.insert(QStringLiteral("changeSummary"), revision->change_summary);
+    return details;
+}
+
+void PromptController::restoreRevision(const QString &revision_id)
+{
+    if (repository_ == nullptr || graph_model_ == nullptr || revision_id.isEmpty()) {
+        reportError(QStringLiteral("No revision is selected."));
+        return;
+    }
+
+    QString error_message;
+    const auto revision = repository_->loadRevision(revision_id, &error_message);
+    if (!revision.has_value()) {
+        reportError(QStringLiteral("Could not load revision: %1").arg(error_message));
+        return;
+    }
+
+    const auto before = graph_model_->nodeById(revision->prompt_id);
+    if (!before.has_value()) {
+        reportError(QStringLiteral("The prompt for this revision is not currently available."));
+        return;
+    }
+
+    if (!repository_->restoreRevision(revision_id, &error_message)) {
+        reportError(QStringLiteral("Could not restore revision: %1").arg(error_message));
+        return;
+    }
+
+    const PromptNode previous_node = *before;
+    const QString restored_prompt_id = revision->prompt_id;
+    pushUndoCommand(UndoCommand{
+        QStringLiteral("Restore Revision"),
+        [this, previous_node](QString *error) {
+            return repository_->updateNode(previous_node.id,
+                                           previous_node.title,
+                                           previous_node.body,
+                                           previous_node.description,
+                                           previous_node.tags,
+                                           error);
+        },
+        [this, revision_id](QString *error) { return repository_->restoreRevision(revision_id, error); },
+        [restored_prompt_id]() { return restored_prompt_id; },
+        [restored_prompt_id]() { return restored_prompt_id; }
+    });
+
+    if (refreshAndSelect(restored_prompt_id)) {
+        Q_EMIT revisionHistoryChanged();
+        Q_EMIT userMessage(QStringLiteral("Restored revision for %1.").arg(selected_title_));
+    }
+}
+
 QVariantList PromptController::selectedPromptChain() const
 {
     QVariantList items;
@@ -852,22 +1444,17 @@ bool PromptController::refreshAndSelect(const QString &preferred_id)
     }
 
     QString error_message;
-    const QVector<PromptNode> nodes = repository_->loadNodes(&error_message);
+    const QVector<PromptNode> nodes = trash_mode_ ? repository_->loadTrashedNodes(&error_message) : repository_->loadNodes(&error_message);
     if (!error_message.isEmpty()) {
         reportError(QStringLiteral("Could not load prompts: %1").arg(error_message));
         return false;
     }
 
-    const int old_prompt_count = prompt_count_;
-    prompt_count_ = nodes.size();
+    refreshCounts();
 
     graph_model_->setNodes(nodes);
     if (tree_model_ != nullptr) {
         tree_model_->setNodes(nodes);
-    }
-
-    if (old_prompt_count != prompt_count_) {
-        Q_EMIT promptCountChanged();
     }
 
     QString id_to_select = preferred_id;
@@ -903,6 +1490,7 @@ void PromptController::updateSelectionFromModel()
             tree_model_->selectPrompt(QString());
         }
         Q_EMIT selectedPromptChanged();
+        Q_EMIT revisionHistoryChanged();
         return;
     }
 
@@ -915,6 +1503,7 @@ void PromptController::updateSelectionFromModel()
     selected_description_ = node->description;
     selected_tags_ = node->tags;
     Q_EMIT selectedPromptChanged();
+    Q_EMIT revisionHistoryChanged();
 }
 
 void PromptController::reportError(const QString &message)
@@ -972,58 +1561,6 @@ bool PromptController::isDescendantOf(const QString &candidate_id, const QString
     return false;
 }
 
-std::optional<PromptNode> PromptController::copySubtreeUnder(const QString &source_id, const QString &new_parent_id, QString *error_message)
-{
-    if (repository_ == nullptr || graph_model_ == nullptr) {
-        if (error_message != nullptr) {
-            *error_message = QStringLiteral("PromptController is not initialized.");
-        }
-        return std::nullopt;
-    }
-
-    const auto source_node = graph_model_->nodeById(source_id);
-    if (!source_node.has_value()) {
-        if (error_message != nullptr) {
-            *error_message = QStringLiteral("Source prompt no longer exists.");
-        }
-        return std::nullopt;
-    }
-
-    const QVector<PromptNode> all_nodes = graph_model_->nodes();
-    QVector<PromptNode> children;
-    for (const PromptNode &node : all_nodes) {
-        if (node.parent_id == source_id) {
-            children.push_back(node);
-        }
-    }
-    std::sort(children.begin(), children.end(), [](const PromptNode &left, const PromptNode &right) {
-        if (left.sort_order != right.sort_order) {
-            return left.sort_order < right.sort_order;
-        }
-        return QString::localeAwareCompare(left.title, right.title) < 0;
-    });
-
-    const bool copying_root = source_node->id == selected_prompt_id_;
-    const QString title = copying_root ? QStringLiteral("%1 Linked Copy").arg(source_node->title) : source_node->title;
-    const auto copied_node = repository_->createNode(new_parent_id,
-                                                    title,
-                                                    source_node->body,
-                                                    source_node->description,
-                                                    source_node->tags,
-                                                    error_message);
-    if (!copied_node.has_value()) {
-        return std::nullopt;
-    }
-
-    for (const PromptNode &child : children) {
-        if (!copySubtreeUnder(child.id, copied_node->id, error_message).has_value()) {
-            return std::nullopt;
-        }
-    }
-
-    return copied_node;
-}
-
 QString PromptController::composePromptBodies(const QVector<PromptNode> &nodes) const
 {
     QStringList parts;
@@ -1076,4 +1613,81 @@ bool PromptController::copyTextToClipboard(const QString &text, const QString &s
     clipboard->setText(text);
     Q_EMIT userMessage(success_message);
     return true;
+}
+
+void PromptController::refreshCounts()
+{
+    if (repository_ == nullptr) {
+        return;
+    }
+
+    const int old_prompt_count = prompt_count_;
+    const int old_trash_count = trash_count_;
+
+    QString error_message;
+    const int active_count = repository_->nodeCount(&error_message);
+    if (active_count >= 0) {
+        prompt_count_ = active_count;
+    }
+    error_message.clear();
+    const int trashed_count = repository_->trashCount(&error_message);
+    if (trashed_count >= 0) {
+        trash_count_ = trashed_count;
+    }
+
+    if (old_prompt_count != prompt_count_) {
+        Q_EMIT promptCountChanged();
+    }
+    if (old_trash_count != trash_count_) {
+        Q_EMIT trashCountChanged();
+    }
+}
+
+void PromptController::pushUndoCommand(UndoCommand command)
+{
+    undo_stack_.push_back(std::move(command));
+    constexpr int kMaxUndoCommands = 100;
+    while (undo_stack_.size() > kMaxUndoCommands) {
+        undo_stack_.removeFirst();
+    }
+    redo_stack_.clear();
+    Q_EMIT undoRedoChanged();
+}
+
+bool PromptController::runUndoCommand(UndoCommand &command, bool redo)
+{
+    if (repository_ == nullptr) {
+        reportError(QStringLiteral("Prompt repository is not initialized."));
+        return false;
+    }
+
+    QString error_message;
+    const bool ok = redo ? command.redo(&error_message) : command.undo(&error_message);
+    if (!ok) {
+        reportError(QStringLiteral("Could not %1 %2: %3")
+                        .arg(redo ? QStringLiteral("redo") : QStringLiteral("undo"),
+                             command.text,
+                             error_message));
+        return false;
+    }
+
+    const std::optional<bool> requested_trash_mode = redo ? command.redo_trash_mode : command.undo_trash_mode;
+    if (requested_trash_mode.has_value() && trash_mode_ != *requested_trash_mode) {
+        trash_mode_ = *requested_trash_mode;
+        Q_EMIT trashModeChanged();
+    }
+
+    refreshCounts();
+    const QString selection = redo ? command.redo_selection() : command.undo_selection();
+    refreshAndSelect(selection);
+    Q_EMIT userMessage(redo ? QStringLiteral("Redid %1.").arg(command.text)
+                            : QStringLiteral("Undid %1.").arg(command.text));
+    return true;
+}
+
+void PromptController::clearUndoRedo()
+{
+    undo_stack_.clear();
+    redo_stack_.clear();
+    Q_EMIT undoRedoChanged();
 }

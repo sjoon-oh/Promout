@@ -9,11 +9,16 @@ add_library(${PROMOUT_CORE_TARGET} STATIC
     core/appcore.h
     prompt/promptcontroller.cpp
     prompt/promptcontroller.h
+    prompt/promptdatabasemigrator.cpp
+    prompt/promptdatabasemigrator.h
     prompt/promptgraphmodel.cpp
     prompt/promptgraphmodel.h
+    prompt/promptmarkdownworkspace.cpp
+    prompt/promptmarkdownworkspace.h
     prompt/promptnode.h
     prompt/promptrepository.cpp
     prompt/promptrepository.h
+    prompt/promptrevision.h
     prompt/prompttreemodel.cpp
     prompt/prompttreemodel.h
     storage/databasemanager.cpp
@@ -59,6 +64,7 @@ target_compile_definitions(${PROMOUT_TARGET}
     PRIVATE
         PROMOUT_URI="${PROMOUT_URI}"
         PROMOUT_BACKEND_URI="${PROMOUT_BACKEND_URI}"
+        PROMOUT_VERSION="${PROJECT_VERSION}"
 )
 
 target_link_libraries(${PROMOUT_TARGET}
@@ -85,6 +91,7 @@ qt_add_qml_module(${PROMOUT_TARGET}
         qml/components/PromptMapView.qml
         qml/components/PromptNavigator.qml
         qml/components/PromoutIcon.qml
+        qml/components/PromoutMessageWindow.qml
         qml/components/PromoutTheme.qml
         qml/components/PromoutToolButton.qml
         qml/components/PromptNodeCard.qml

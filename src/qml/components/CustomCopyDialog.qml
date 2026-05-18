@@ -1,9 +1,10 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Window
 import Promout.Backend 1.0
 
-Dialog {
+Window {
     id: root
 
     PromoutTheme {
@@ -11,12 +12,24 @@ Dialog {
     }
 
     title: qsTr("Choose Prompt Parts to Copy")
-    modal: true
-    width: Math.min(620, parent ? parent.width - 80 : 620)
-    height: Math.min(520, parent ? parent.height - 80 : 520)
-    anchors.centerIn: parent
+    visible: false
+    width: 640
+    height: 540
+    minimumWidth: 520
+    minimumHeight: 420
+    modality: Qt.ApplicationModal
+    flags: Qt.Dialog
+    transientParent: ownerWindow
+    color: theme.pane
 
+    property Window ownerWindow: null
     property int checkedCount: 0
+
+    function open() {
+        visible = true
+        raise()
+        requestActivate()
+    }
 
     function openForCurrentPrompt() {
         partsModel.clear()
@@ -54,17 +67,36 @@ Dialog {
             }
         }
         PromptController.copyPromptSelectionToClipboard(ids)
+        close()
     }
 
     ListModel {
         id: partsModel
     }
 
-    contentItem: ColumnLayout {
+    Rectangle {
+        anchors.fill: parent
+        color: theme.pane
+        border.width: 1
+        border.color: theme.border
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: 16
         spacing: 10
 
         Label {
+            text: root.title
+            color: theme.text
+            font.pixelSize: 17
+            font.bold: true
+            Layout.fillWidth: true
+        }
+
+        Label {
             text: qsTr("Select the prompt bodies to concatenate. They are copied in root-to-current order.")
+            color: theme.mutedText
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
         }
@@ -72,13 +104,24 @@ Dialog {
         Frame {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            padding: 8
+            background: Rectangle {
+                radius: 12
+                color: theme.card
+                border.width: 1
+                border.color: theme.borderSubtle
+            }
 
             ScrollView {
+                id: copyScroll
                 anchors.fill: parent
                 clip: true
+                contentWidth: availableWidth
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
                 ColumnLayout {
-                    width: parent.width
+                    width: copyScroll.availableWidth
                     spacing: 6
 
                     Repeater {
@@ -96,6 +139,13 @@ Dialog {
                             required property bool checked
 
                             Layout.fillWidth: true
+                            padding: 8
+                            background: Rectangle {
+                                radius: 10
+                                color: theme.field
+                                border.width: 1
+                                border.color: theme.borderSubtle
+                            }
 
                             RowLayout {
                                 anchors.fill: parent
@@ -126,6 +176,7 @@ Dialog {
 
                                         Label {
                                             text: row.title
+                                            color: theme.text
                                             font.bold: true
                                             elide: Text.ElideRight
                                             Layout.fillWidth: true
@@ -155,25 +206,27 @@ Dialog {
             }
         }
 
-        Label {
-            text: qsTr("%1 of %2 parts selected").arg(root.checkedCount).arg(partsModel.count)
-            color: theme.mutedText
+        RowLayout {
             Layout.fillWidth: true
+            spacing: 8
+
+            Label {
+                text: qsTr("%1 of %2 parts selected").arg(root.checkedCount).arg(partsModel.count)
+                color: theme.mutedText
+                Layout.fillWidth: true
+            }
+
+            Button {
+                text: qsTr("Cancel")
+                onClicked: root.close()
+            }
+
+            Button {
+                text: qsTr("Copy Selected")
+                enabled: root.checkedCount > 0
+                highlighted: true
+                onClicked: root.copySelectedParts()
+            }
         }
     }
-
-    footer: DialogButtonBox {
-        Button {
-            text: qsTr("Cancel")
-            DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-        }
-
-        Button {
-            text: qsTr("Copy Selected")
-            enabled: root.checkedCount > 0
-            DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
-        }
-    }
-
-    onAccepted: copySelectedParts()
 }

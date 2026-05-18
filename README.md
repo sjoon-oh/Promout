@@ -1,53 +1,81 @@
 # Promout
 
-Promout is a Qt/QML desktop application for managing reusable prompts. It is designed for users who frequently work with large language models and want a local-first way to organize, branch, edit, preview, copy, import, and export prompt assets.
+Promout is a local-first Qt/QML desktop application for managing reusable prompts. It stores prompts as a branching tree in SQLite and can now exchange that library with a deterministic Markdown-folder workspace format.
 
-Promout treats prompts as evolving tree-structured assets. A prompt can have child variants, copied branches, persisted overview positions, metadata, and reusable clipboard/export workflows.
+## What Promout does
 
-## Features
+Promout is designed for people who reuse and evolve prompts across LLM workflows. It lets you organize prompts as tree-structured assets, branch a prompt into specialized variants, preview/copy assembled prompt text, and keep the library offline on your machine.
 
-Current MVP features:
+Current features include:
 
-- Local SQLite-backed prompt storage.
-- Prompt navigator with searchable outline-style navigation.
-- Overview graph for prompt branches.
-- Dragged overview node positions persisted in the database.
-- Popup editor for title, tags, description, and prompt body.
+- SQLite-backed local prompt library with ordered schema migrations, migration backups, soft-delete Trash, prompt revision history, and transaction-protected multi-step mutations.
+- Prompt tree navigator and branch overview graph.
+- Persisted graph node positions.
+- Modal child-window prompt editor for title, tags, description, and body.
+- Prompt revision history for meaningful edits, with old-revision viewing and restore support.
 - Markdown-style prompt preview in the inspector.
-- Text statistics for the current prompt and root-to-current prompt chain.
-- Link statistics such as depth, parent count, child count, and tree-neighbor count.
-- Clipboard actions:
-  - copy current prompt body
-  - copy root-to-current chain
-  - choose specific prompt parts to copy
-  - copy current prompt as Markdown
-  - copy prompt path
-- Prompt actions:
-  - create root prompt
-  - create branch
-  - duplicate as sibling
-  - delete prompt
-  - move selected prompt under another prompt
-  - copy/link a selected branch under another prompt by recursive deep copy
-- File export:
-  - export current prompt as `.txt`
-  - export current prompt as `.md`
-  - export the full SQLite database file
-- File import:
-  - replace the current local database with a selected Promout SQLite database file
+- Current-prompt and root-to-current text statistics.
+- Clipboard actions for current prompt, root-to-current chain, selected chain parts, Markdown, and prompt path.
+- Prompt actions for root creation, branching, sibling duplication, soft delete to Trash, restore, permanent deletion with confirmation, moving under another node, and transaction-protected recursive branch copy.
+- Undo/redo for core prompt actions including create, edit/rename/tag changes, tree move, sibling duplicate, recursive branch copy, soft delete, restore, and Overview position changes.
+- SQLite database backup import/export.
+- Markdown workspace import/export:
+  - export all prompts as a Markdown folder
+  - export selected subtree as a Markdown folder
+  - export selected prompt as a Markdown file
+  - import Markdown folders by merge, replace, or under the selected node
+- Light/dark-aware blue-gray application palette.
 - Generated application icon and small QML vector-style UI icons.
-- Light/dark-aware blue-gray palette through `PromoutTheme.qml`.
+
+## Markdown workspace format
+
+Markdown workspace export is deterministic and Git-friendly.
+
+Promout exports tree prompts as directory-per-node folders:
+
+```text
+workspace/
+└── 000-root-title--idprefix/
+    ├── prompt.md
+    └── 000-child-title--idprefix/
+        └── prompt.md
+```
+
+Each `prompt.md` contains YAML frontmatter followed by the prompt body:
+
+```markdown
+---
+id: "prompt-id"
+title: "Prompt title"
+parent_id: "parent-id"
+description: "Prompt description"
+tags:
+  - "tag"
+created_at: "2025-01-01T00:00:00.000Z"
+updated_at: "2025-01-02T00:00:00.000Z"
+sort_order: 0
+map_x: 120
+map_y: 240
+---
+Prompt body starts here.
+```
+
+Import behavior:
+
+- Missing IDs are generated.
+- Conflicting IDs are regenerated during merge/import-under-selected.
+- Duplicate titles under the same target parent are renamed with an imported suffix.
+- Invalid frontmatter reports an import error and prevents partial replacement.
+- Replace-library import runs inside a transaction and clears the current library only after the Markdown folder parses successfully.
 
 ## Build requirements
-
-Assumed development environment:
 
 - Qt 6.5 or newer
 - CMake 3.21 or newer
 - C++17 compiler
 - Ninja or another CMake-supported generator
 
-Qt modules used by the application:
+Qt modules used:
 
 - Core
 - Gui
@@ -60,7 +88,7 @@ Qt modules used by the application:
 
 ## Build: Debug
 
-Using the included CMake preset:
+Using presets:
 
 ```bash
 cmake --preset debug
@@ -86,7 +114,7 @@ cmake --build build/debug
 
 ## Build: Release
 
-Using the included CMake preset:
+Using presets:
 
 ```bash
 cmake --preset release
@@ -102,35 +130,59 @@ cmake --build build/release
 ctest --test-dir build/release --output-on-failure
 ```
 
-If your local `CMakePresets.json` does not define a release preset yet, use the explicit commands above.
-
 ## Run
 
-On macOS:
+macOS:
 
 ```bash
 open build/debug/src/Promout.app
 ```
 
-For diagnostics, run the internal executable from Terminal:
+For diagnostics:
 
 ```bash
 ./build/debug/src/Promout.app/Contents/MacOS/Promout
 ```
 
-On Linux and Windows, run the generated `Promout` executable from the corresponding CMake build output directory.
+Linux/Windows: run the generated `Promout` executable from the corresponding build output directory.
 
-## Data storage
+## Data storage and safety
 
-Promout stores its working SQLite database using Qt's application data location with this filename:
+Promout stores its working SQLite database through Qt's application data location using this filename:
 
 ```text
 promout.sqlite3
 ```
 
-The exact directory is platform-dependent. During early development, close the application before deleting or replacing the database file.
+Database import replaces the current local database file, so export a backup first if the current local data matters. Markdown replace-library import also attempts to create a database backup before replacing prompt contents. Prompt deletion is soft-delete by default: prompts and their subtrees are moved to Trash and hidden from the normal Library view. Trash supports restore and confirmation-gated permanent deletion. Multi-step delete/restore/permanent-delete operations run inside transactions.
 
-Database import replaces the current local database. Export a database backup first if the current local data matters.
+## Database schema and migrations
+
+Promout uses ordered SQLite migrations instead of ad-hoc table/column creation. The current schema target is version `5`, tracked in the `app_metadata` table using the `schema_version` key. Applied migrations are also recorded in `schema_migrations`.
+
+Schema versions:
+
+| Version | Purpose |
+| --- | --- |
+| 1 | Initial `prompt_nodes` schema plus migration metadata tables. |
+| 2 | Adds persisted Overview map coordinates (`map_x`, `map_y`) and prompt indexes. |
+| 3 | Records current schema target metadata and Promout database identity fields. |
+| 4 | Adds `deleted_at` and Trash-related indexes for soft delete / restore workflows. |
+| 5 | Adds `prompt_revisions` for prompt version history and restore workflows. |
+
+Fresh databases start at version `0` and apply all migrations in order. Older databases that predate migration metadata are treated as legacy version `0`; migrations are idempotent, so existing `prompt_nodes` data is preserved while missing columns/indexes/metadata are added.
+
+Before upgrading an existing Promout database, Promout creates a migration backup next to the database file using this pattern:
+
+```text
+promout.sqlite3.migration-v<from>-to-v<target>-<timestamp>.bak
+```
+
+Migration steps run inside a SQLite transaction. If any migration step fails, Promout rolls back the partial schema changes and leaves the migration backup in place for recovery.
+
+Additional multi-step prompt operations also use SQLite transactions. Current transaction-protected operations include initial seed creation, recursive subtree copy, soft-delete subtree moves, restore, permanent deletion, revision writes/restores, bulk Overview auto-align coordinate reset, and Markdown workspace import. This prevents partial copied subtrees, half-deleted Trash operations, or half-applied imports from remaining after an operation fails.
+
+The application status bar and About dialog display the application version and the active database schema version.
 
 ## Project layout
 
@@ -154,20 +206,71 @@ Database import replaces the current local database. Export a database backup fi
 Important source areas:
 
 - `src/core`: small application-level backend objects.
-- `src/prompt`: prompt domain model, controller, repository, graph projection, and tree-related logic.
+- `src/prompt`: prompt domain model, controller, repository, Markdown workspace import/export, graph projection, and tree-related logic.
 - `src/storage`: SQLite connection management.
 - `src/qml`: QML user interface.
 - `tests`: backend unit tests.
 
-## Development notes
-
-- QML owns presentation and interaction state.
-- C++ owns prompt operations, persistence, import/export, copy-chain logic, and model updates.
-- The current prompt structure is a strict tree. Multi-parent linking is represented by recursive branch copy, not by true graph edges.
-- Overview node positions are persisted through `map_x` and `map_y` fields in the SQLite database.
-- `Auto Align` clears persisted overview positions and returns the graph to the default layout.
-
 ## Version log
+
+### 0.8.7
+
+- Replaced internal QML popup/dialog surfaces with application-modal child windows for prompt editing, custom copy selection, revision detail viewing, confirmations, and About.
+- The main application window is blocked while these child windows are open.
+- Kept native file/folder dialogs for file-system import/export flows.
+
+### 0.8.6
+
+- Added schema migration v5 with the `prompt_revisions` table.
+- Meaningful edits now store the previous prompt title, body, description, and tags as a revision.
+- Added revision list and side-by-side current/revision viewing in the inspector.
+- Added restore-from-revision support with undo/redo integration.
+- Added repository tests for revision creation and restore.
+
+### 0.8.5
+
+- Hardened the application-layer undo/redo command stack.
+- Added undo/redo coverage for edit/rename/tag changes, tree moves, sibling duplication, recursive branch copy, soft delete, restore from Trash, and Overview position changes.
+- Added explicit redo shortcuts for Ctrl+Shift+Z, Cmd+Shift+Z, and Ctrl+Y in addition to Qt's standard redo binding.
+- Undoing a restore now returns the UI to Trash mode and selects the re-trashed prompt; redoing the restore returns to the Library view.
+- Added broader controller-level undo/redo regression tests.
+
+### 0.8.4
+
+- Added `deleted_at` soft-delete support through schema migration v4.
+- Normal Library view now hides trashed prompts; the Navigator can switch between Library and Trash.
+- Added restore from Trash and confirmation-gated permanent deletion.
+- Repository delete/restore/permanent-delete subtree operations are transaction-protected.
+- Added subtree-count display before moving prompts to Trash or permanently deleting them.
+- Added application-layer undo/redo stack for core prompt operations: create, edit, move, duplicate, recursive branch copy, soft delete, and restore.
+- Added Undo/Redo menu actions and shortcuts.
+- Added repository tests for soft delete, restore, permanent deletion, and controller undo/redo basics.
+
+### 0.8.3
+
+- Added transaction-protected recursive subtree copy in the repository layer.
+- Added transaction wrappers for seed creation, subtree delete, and bulk Overview auto-align coordinate reset.
+- Added UI confirmation before prompt deletion from toolbar, navigator, Overview, and delete shortcuts.
+- Added a regression test proving a failed recursive subtree copy rolls back partial inserted nodes.
+- Exposed application version and database schema version in the GUI status bar and About dialog.
+- Synchronized the runtime application version with the CMake project version.
+
+### 0.8.2
+
+- Added ordered SQLite schema migrations.
+- Added `app_metadata` and `schema_migrations` migration tracking.
+- Added backup-before-migration behavior for existing databases.
+- Added migration transaction rollback on failure.
+- Added migration tests for fresh databases, legacy databases, backup creation, and future-version rejection.
+
+### 0.8.1
+
+- Added deterministic Markdown workspace export for full libraries and selected subtrees.
+- Added selected-prompt Markdown export with YAML frontmatter.
+- Added Markdown folder import modes: merge, import under selected prompt, and replace library.
+- Added conflict handling for missing/conflicting IDs and duplicate sibling titles during Markdown import.
+- Added transaction-backed Markdown import and repository transaction helpers.
+- Added Markdown import/export round-trip tests.
 
 ### 0.8.0
 
@@ -181,21 +284,7 @@ Important source areas:
 - Added navigator and overview context menus.
 - Added move and recursive branch copy/link actions.
 
-### 0.7.x
+### 0.7.x and earlier
 
-- Added popup prompt editing.
-- Added overview-focused layout.
-- Added inspector status and preview cards.
-- Added right-click prompt actions.
-
-### 0.6.x
-
-- Added custom blue-gray palette and rounded visual design.
-- Added Overview/Editor tab experiments.
-- Added graph node dragging, zooming, and auto-align behavior.
-
-### 0.5.x and earlier
-
-- Established the initial Qt/QML/CMake project structure.
-- Added SQLite prompt persistence.
-- Added prompt navigator, prompt editor, inspector, and clipboard workflows.
+- Established the initial Qt/QML/CMake application structure.
+- Added SQLite prompt persistence, navigator, editor/inspector concepts, overview graph, palette, icon, and clipboard workflows.

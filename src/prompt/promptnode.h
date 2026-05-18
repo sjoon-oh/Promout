@@ -15,4 +15,5 @@ struct PromptNode
     int map_y = -1;
     QString created_at;
     QString updated_at;
+    QString deleted_at;
 };

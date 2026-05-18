@@ -12,6 +12,9 @@ ListView {
 
     signal promptSelected()
     signal promptEditRequested()
+    signal promptDeleteRequested(string promptId, string promptTitle)
+    signal promptRestoreRequested(string promptId)
+    signal promptPermanentDeleteRequested(string promptId, string promptTitle)
 
     clip: true
     model: PromptGraphModel
@@ -143,6 +146,7 @@ ListView {
             }
             MenuItem {
                 text: qsTr("Edit…")
+                visible: !PromptController.trashMode
                 onTriggered: {
                     PromptController.selectPrompt(rowDelegate.nodeId)
                     root.promptEditRequested()
@@ -151,6 +155,7 @@ ListView {
             MenuSeparator {}
             MenuItem {
                 text: qsTr("New Branch Here")
+                visible: !PromptController.trashMode
                 onTriggered: {
                     PromptController.createBranchFromPrompt(rowDelegate.nodeId)
                     root.promptEditRequested()
@@ -158,14 +163,26 @@ ListView {
             }
             MenuItem {
                 text: qsTr("Duplicate as Sibling")
+                visible: !PromptController.trashMode
                 onTriggered: {
                     PromptController.duplicatePromptAsSibling(rowDelegate.nodeId)
                     root.promptSelected()
                 }
             }
             MenuItem {
-                text: qsTr("Delete")
-                onTriggered: PromptController.deletePrompt(rowDelegate.nodeId)
+                text: qsTr("Move to Trash")
+                visible: !PromptController.trashMode
+                onTriggered: root.promptDeleteRequested(rowDelegate.nodeId, rowDelegate.title)
+            }
+            MenuItem {
+                text: qsTr("Restore from Trash")
+                visible: PromptController.trashMode
+                onTriggered: root.promptRestoreRequested(rowDelegate.nodeId)
+            }
+            MenuItem {
+                text: qsTr("Permanently Delete")
+                visible: PromptController.trashMode
+                onTriggered: root.promptPermanentDeleteRequested(rowDelegate.nodeId, rowDelegate.title)
             }
             MenuSeparator {}
             MenuItem {
@@ -187,11 +204,13 @@ ListView {
             MenuSeparator {}
             MenuItem {
                 text: qsTr("Move Selected Prompt Here")
+                visible: !PromptController.trashMode
                 enabled: PromptController.hasSelection && PromptController.selectedPromptId !== rowDelegate.nodeId
                 onTriggered: PromptController.moveSelectedPromptUnder(rowDelegate.nodeId)
             }
             MenuItem {
-                text: qsTr("Copy/Link Selected Branch Here")
+                text: qsTr("Copy Branch Here")
+                visible: !PromptController.trashMode
                 enabled: PromptController.hasSelection && PromptController.selectedPromptId !== rowDelegate.nodeId
                 onTriggered: PromptController.linkSelectedPromptBranchUnder(rowDelegate.nodeId)
             }

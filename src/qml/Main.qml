@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import QtQuick.Window
 import Promout.Backend 1.0
 import "components"
 
@@ -36,6 +37,12 @@ ApplicationWindow {
     property bool promptDirty: false
     property string pendingExportFormat: "text"
     property url pendingImportDatabaseUrl
+    property url pendingImportMarkdownFolderUrl
+    property string pendingMarkdownImportMode: "merge"
+    property string pendingDeletePromptId
+    property string pendingDeletePromptTitle
+    property string pendingPermanentDeletePromptId
+    property string pendingPermanentDeletePromptTitle
     readonly property int cornerRadius: 12
     readonly property int compactRadius: 8
     readonly property int paneTitleFontSize: 17
@@ -46,6 +53,24 @@ ApplicationWindow {
 
     function openEditorForCurrentPrompt() {
         editPromptPopup.openForCurrentPrompt()
+    }
+
+    function requestDeletePrompt(promptId, promptTitle) {
+        if (promptId.length === 0) {
+            return
+        }
+        pendingDeletePromptId = promptId
+        pendingDeletePromptTitle = promptTitle.length > 0 ? promptTitle : qsTr("Untitled prompt")
+        confirmDeletePromptDialog.open()
+    }
+
+    function requestPermanentDeletePrompt(promptId, promptTitle) {
+        if (promptId.length === 0) {
+            return
+        }
+        pendingPermanentDeletePromptId = promptId
+        pendingPermanentDeletePromptTitle = promptTitle.length > 0 ? promptTitle : qsTr("Untitled prompt")
+        confirmPermanentDeletePromptDialog.open()
     }
 
     function createRootAndEdit() {
@@ -75,31 +100,50 @@ ApplicationWindow {
         importDatabaseDialog.open()
     }
 
+    function openMarkdownLibraryExportDialog() {
+        exportMarkdownLibraryDialog.open()
+    }
+
+    function openMarkdownSubtreeExportDialog() {
+        exportMarkdownSubtreeDialog.open()
+    }
+
+    function openMarkdownImportDialog(mode) {
+        pendingMarkdownImportMode = mode
+        importMarkdownFolderDialog.title = mode === "replace"
+                ? qsTr("Replace Library from Markdown Folder")
+                : mode === "underSelected"
+                  ? qsTr("Import Markdown Folder Under Selected Prompt")
+                  : qsTr("Import Markdown Folder")
+        importMarkdownFolderDialog.open()
+    }
+
     Action {
         id: newRootPromptAction
         text: qsTr("New Root Prompt")
         shortcut: StandardKey.New
+        enabled: !PromptController.trashMode
         onTriggered: root.createRootAndEdit()
     }
 
     Action {
         id: newBranchPromptAction
         text: qsTr("New Branch from Current")
-        enabled: PromptController.hasSelection
+        enabled: PromptController.hasSelection && !PromptController.trashMode
         onTriggered: root.createBranchAndEdit()
     }
 
     Action {
         id: editSelectedPromptAction
         text: qsTr("Edit Selected Prompt…")
-        enabled: PromptController.hasSelection
+        enabled: PromptController.hasSelection && !PromptController.trashMode
         onTriggered: root.openEditorForCurrentPrompt()
     }
 
     Action {
         id: duplicatePromptAction
         text: qsTr("Duplicate as Sibling")
-        enabled: PromptController.hasSelection
+        enabled: PromptController.hasSelection && !PromptController.trashMode
         onTriggered: PromptController.duplicateSelectedPromptAsSibling()
     }
 
@@ -113,17 +157,61 @@ ApplicationWindow {
 
     Action {
         id: discardPromptChangesAction
-        text: qsTr("Discard Popup Edits")
+        text: qsTr("Discard Window Edits")
         enabled: editPromptPopup.visible && editPromptPopup.dirty
         onTriggered: editPromptPopup.discardLocalChanges()
+    }
+
+    Action {
+        id: undoAction
+        text: PromptController.undoText.length > 0 ? qsTr("Undo %1").arg(PromptController.undoText) : qsTr("Undo")
+        shortcut: StandardKey.Undo
+        enabled: PromptController.canUndo && !editPromptPopup.visible
+        onTriggered: PromptController.undo()
+    }
+
+    Action {
+        id: redoAction
+        text: PromptController.redoText.length > 0 ? qsTr("Redo %1").arg(PromptController.redoText) : qsTr("Redo")
+        shortcut: StandardKey.Redo
+        enabled: PromptController.canRedo && !editPromptPopup.visible
+        onTriggered: PromptController.redo()
+    }
+
+    Action {
+        id: showLibraryAction
+        text: qsTr("Show Library")
+        enabled: PromptController.trashMode
+        onTriggered: PromptController.showLibrary()
+    }
+
+    Action {
+        id: showTrashAction
+        text: qsTr("Show Trash")
+        enabled: !PromptController.trashMode
+        onTriggered: PromptController.showTrash()
+    }
+
+    Action {
+        id: restorePromptAction
+        text: qsTr("Restore Selected Prompt")
+        enabled: PromptController.trashMode && PromptController.hasSelection
+        onTriggered: PromptController.restorePrompt(PromptController.selectedPromptId)
+    }
+
+    Action {
+        id: permanentlyDeletePromptAction
+        text: qsTr("Permanently Delete Selected Prompt")
+        enabled: PromptController.trashMode && PromptController.hasSelection
+        onTriggered: root.requestPermanentDeletePrompt(PromptController.selectedPromptId, PromptController.selectedTitle)
     }
 
     Action {
         id: deletePromptAction
         text: qsTr("Delete Selected Prompt")
         shortcut: "Ctrl+Shift+Backspace"
-        enabled: PromptController.hasSelection && !editPromptPopup.visible
-        onTriggered: PromptController.deleteSelectedPrompt()
+        enabled: PromptController.hasSelection && !PromptController.trashMode && !editPromptPopup.visible
+        onTriggered: root.requestDeletePrompt(PromptController.selectedPromptId, PromptController.selectedTitle)
     }
 
     Action {
@@ -147,9 +235,41 @@ ApplicationWindow {
     }
 
     Action {
+        id: exportMarkdownLibraryAction
+        text: qsTr("Export Library as Markdown Folder…")
+        onTriggered: root.openMarkdownLibraryExportDialog()
+    }
+
+    Action {
+        id: exportMarkdownSubtreeAction
+        text: qsTr("Export Selected Subtree as Markdown Folder…")
+        enabled: PromptController.hasSelection
+        onTriggered: root.openMarkdownSubtreeExportDialog()
+    }
+
+    Action {
         id: importDatabaseAction
         text: qsTr("Import Database…")
         onTriggered: root.openDatabaseImportDialog()
+    }
+
+    Action {
+        id: importMarkdownMergeAction
+        text: qsTr("Import Markdown Folder (Merge)…")
+        onTriggered: root.openMarkdownImportDialog("merge")
+    }
+
+    Action {
+        id: importMarkdownUnderSelectedAction
+        text: qsTr("Import Markdown Folder Under Selected…")
+        enabled: PromptController.hasSelection
+        onTriggered: root.openMarkdownImportDialog("underSelected")
+    }
+
+    Action {
+        id: replaceWithMarkdownFolderAction
+        text: qsTr("Replace Library from Markdown Folder…")
+        onTriggered: root.openMarkdownImportDialog("replace")
     }
 
     Action {
@@ -204,8 +324,13 @@ ApplicationWindow {
             MenuSeparator {}
             MenuItem { action: exportTextAction }
             MenuItem { action: exportMarkdownAction }
+            MenuItem { action: exportMarkdownSubtreeAction }
+            MenuItem { action: exportMarkdownLibraryAction }
             MenuItem { action: exportDatabaseAction }
             MenuSeparator {}
+            MenuItem { action: importMarkdownMergeAction }
+            MenuItem { action: importMarkdownUnderSelectedAction }
+            MenuItem { action: replaceWithMarkdownFolderAction }
             MenuItem { action: importDatabaseAction }
             MenuSeparator {}
             MenuItem { action: quitAction }
@@ -213,6 +338,9 @@ ApplicationWindow {
 
         Menu {
             title: qsTr("Edit")
+            MenuItem { action: undoAction }
+            MenuItem { action: redoAction }
+            MenuSeparator {}
             MenuItem { action: editSelectedPromptAction }
             MenuSeparator {}
             MenuItem { action: copyCurrentPromptAction }
@@ -225,10 +353,15 @@ ApplicationWindow {
 
         Menu {
             title: qsTr("Prompt")
+            MenuItem { action: showLibraryAction }
+            MenuItem { action: showTrashAction }
+            MenuSeparator {}
             MenuItem { action: newBranchPromptAction }
             MenuItem { action: duplicatePromptAction }
             MenuSeparator {}
             MenuItem { action: deletePromptAction }
+            MenuItem { action: restorePromptAction }
+            MenuItem { action: permanentlyDeletePromptAction }
         }
 
         Menu {
@@ -253,6 +386,9 @@ ApplicationWindow {
             Layout.maximumWidth: root.fixedNavigatorWidth
             onPromptSelected: {}
             onPromptEditRequested: root.openEditorForCurrentPrompt()
+            onPromptDeleteRequested: (promptId, promptTitle) => root.requestDeletePrompt(promptId, promptTitle)
+            onPromptRestoreRequested: (promptId) => PromptController.restorePrompt(promptId)
+            onPromptPermanentDeleteRequested: (promptId, promptTitle) => root.requestPermanentDeletePrompt(promptId, promptTitle)
         }
 
         Pane {
@@ -309,7 +445,7 @@ ApplicationWindow {
                             Label {
                                 text: PromptController.hasSelection
                                       ? PromptController.selectedTitle
-                                      : qsTr("No prompt selected")
+                                      : PromptController.trashMode ? qsTr("Trash") : qsTr("No prompt selected")
                                 font.pixelSize: root.paneTitleFontSize
                                 font.bold: true
                                 elide: Text.ElideRight
@@ -321,7 +457,7 @@ ApplicationWindow {
                                 spacing: 10
 
                                 Label {
-                                    text: editPromptPopup.visible && editPromptPopup.dirty ? qsTr("Unsaved popup edits") : qsTr("Ready")
+                                    text: editPromptPopup.visible && editPromptPopup.dirty ? qsTr("Unsaved window edits") : qsTr("Ready")
                                     color: editPromptPopup.visible && editPromptPopup.dirty ? theme.accent : theme.mutedText
                                     font.pixelSize: 11
                                     font.bold: editPromptPopup.visible && editPromptPopup.dirty
@@ -331,7 +467,7 @@ ApplicationWindow {
                                 Label {
                                     text: PromptController.hasSelection
                                           ? PromptController.selectedPromptPath
-                                          : qsTr("Select or create a prompt")
+                                          : PromptController.trashMode ? qsTr("Trash is empty") : qsTr("Select or create a prompt")
                                     color: theme.mutedText
                                     font.pixelSize: 11
                                     elide: Text.ElideMiddle
@@ -354,16 +490,24 @@ ApplicationWindow {
                             Menu {
                                 id: promptToolbarMenu
                                 y: promptMenuButton.height
+                                MenuItem { action: showLibraryAction }
+                                MenuItem { action: showTrashAction }
+                                MenuSeparator {}
                                 MenuItem { action: newRootPromptAction }
                                 MenuItem { action: newBranchPromptAction }
                                 MenuSeparator {}
                                 MenuItem { action: editSelectedPromptAction }
                                 MenuItem { action: duplicatePromptAction }
                                 MenuSeparator {}
+                                MenuItem { action: undoAction }
+                                MenuItem { action: redoAction }
+                                MenuSeparator {}
                                 MenuItem { action: savePromptAction }
                                 MenuItem { action: discardPromptChangesAction }
                                 MenuSeparator {}
                                 MenuItem { action: deletePromptAction }
+                                MenuItem { action: restorePromptAction }
+                                MenuItem { action: permanentlyDeletePromptAction }
                             }
                         
                         }
@@ -380,6 +524,10 @@ ApplicationWindow {
                             Menu {
                                 id: importToolbarMenu
                                 y: importMenuButton.height
+                                MenuItem { action: importMarkdownMergeAction }
+                                MenuItem { action: importMarkdownUnderSelectedAction }
+                                MenuItem { action: replaceWithMarkdownFolderAction }
+                                MenuSeparator {}
                                 MenuItem { action: importDatabaseAction }
                             }
                         
@@ -399,6 +547,8 @@ ApplicationWindow {
                                 y: exportMenuButton.height
                                 MenuItem { action: exportTextAction }
                                 MenuItem { action: exportMarkdownAction }
+                                MenuItem { action: exportMarkdownSubtreeAction }
+                                MenuItem { action: exportMarkdownLibraryAction }
                                 MenuSeparator {}
                                 MenuItem { action: exportDatabaseAction }
                             }
@@ -436,6 +586,9 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     onPromptOpened: root.openEditorForCurrentPrompt()
                     onEditCurrentRequested: root.openEditorForCurrentPrompt()
+                    onPromptDeleteRequested: (promptId, promptTitle) => root.requestDeletePrompt(promptId, promptTitle)
+                    onPromptRestoreRequested: (promptId) => PromptController.restorePrompt(promptId)
+                    onPromptPermanentDeleteRequested: (promptId, promptTitle) => root.requestPermanentDeletePrompt(promptId, promptTitle)
                 }
 
                 ToolBar {
@@ -464,6 +617,15 @@ ApplicationWindow {
                         }
 
                         Label {
+                            text: qsTr("v%1 · DB schema v%2 · Trash %3")
+                                  .arg(AppCore.appVersion)
+                                  .arg(PromptController.databaseSchemaVersion)
+                                  .arg(PromptController.trashCount)
+                            color: theme.mutedText
+                            font.pixelSize: 11
+                        }
+
+                        Label {
                             visible: PromptController.hasSelection
                             text: qsTr("Chars %1 · Words %2 · Est. tokens %3")
                                   .arg(PromptController.compactCount(PromptController.selectedCharacterCount))
@@ -478,6 +640,7 @@ ApplicationWindow {
         }
 
         PromptInspector {
+            ownerWindow: root
             Layout.fillHeight: true
             Layout.preferredWidth: root.fixedInspectorWidth
             Layout.minimumWidth: root.fixedInspectorWidth
@@ -487,17 +650,37 @@ ApplicationWindow {
 
     Shortcut {
         sequence: "Meta+Shift+Backspace"
-        enabled: PromptController.hasSelection && !editPromptPopup.visible
-        onActivated: PromptController.deleteSelectedPrompt()
+        enabled: PromptController.hasSelection && !PromptController.trashMode && !editPromptPopup.visible
+        onActivated: root.requestDeletePrompt(PromptController.selectedPromptId, PromptController.selectedTitle)
+    }
+
+
+    Shortcut {
+        sequence: "Ctrl+Shift+Z"
+        enabled: PromptController.canRedo && !editPromptPopup.visible
+        onActivated: PromptController.redo()
+    }
+
+    Shortcut {
+        sequence: "Meta+Shift+Z"
+        enabled: PromptController.canRedo && !editPromptPopup.visible
+        onActivated: PromptController.redo()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Y"
+        enabled: PromptController.canRedo && !editPromptPopup.visible
+        onActivated: PromptController.redo()
     }
 
     CustomCopyDialog {
         id: customCopyDialog
+        ownerWindow: root
     }
 
     PromptEditPopup {
         id: editPromptPopup
-        parent: Overlay.overlay
+        ownerWindow: root
         onDirtyChanged: root.promptDirty = dirty
         onVisibleChanged: if (!visible) root.promptDirty = false
         onSaved: root.promptDirty = false
@@ -507,6 +690,18 @@ ApplicationWindow {
         id: exportFileDialog
         fileMode: FileDialog.SaveFile
         onAccepted: PromptController.exportSelectedPromptToFile(selectedFile, root.pendingExportFormat)
+    }
+
+    FolderDialog {
+        id: exportMarkdownLibraryDialog
+        title: qsTr("Export Markdown Workspace")
+        onAccepted: PromptController.exportMarkdownLibraryToFolder(selectedFolder)
+    }
+
+    FolderDialog {
+        id: exportMarkdownSubtreeDialog
+        title: qsTr("Export Selected Subtree as Markdown Workspace")
+        onAccepted: PromptController.exportSelectedSubtreeToMarkdownFolder(selectedFolder)
     }
 
     FileDialog {
@@ -528,34 +723,72 @@ ApplicationWindow {
         }
     }
 
-    Dialog {
+    PromoutMessageWindow {
         id: confirmImportDatabaseDialog
-        modal: true
+        ownerWindow: root
         title: qsTr("Replace Current Database?")
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        width: Math.min(520, root.width - 80)
-        anchors.centerIn: parent
+        messageText: qsTr("Importing a Promout database replaces the current local database file. Export a backup first if needed.")
+        acceptText: qsTr("Replace")
+        rejectText: qsTr("Cancel")
         onAccepted: PromptController.importDatabaseFromFile(root.pendingImportDatabaseUrl)
+    }
 
-        Label {
-            width: parent.width
-            wrapMode: Text.WordWrap
-            text: qsTr("Importing a Promout database replaces the current local database file. Export a backup first if needed.")
+    FolderDialog {
+        id: importMarkdownFolderDialog
+        onAccepted: {
+            root.pendingImportMarkdownFolderUrl = selectedFolder
+            if (root.pendingMarkdownImportMode === "replace") {
+                confirmReplaceMarkdownDialog.open()
+            } else if (root.pendingMarkdownImportMode === "underSelected") {
+                PromptController.importMarkdownFolderUnderSelected(selectedFolder)
+            } else {
+                PromptController.importMarkdownFolderMerge(selectedFolder)
+            }
         }
     }
 
-    Dialog {
-        id: aboutDialog
-        modal: true
-        title: qsTr("About Promout")
-        standardButtons: Dialog.Ok
-        width: Math.min(520, root.width - 80)
-        anchors.centerIn: parent
+    PromoutMessageWindow {
+        id: confirmReplaceMarkdownDialog
+        ownerWindow: root
+        title: qsTr("Replace Library from Markdown Folder?")
+        messageText: qsTr("This replaces the current prompt library with the selected Markdown workspace. Promout will try to create a database backup first.")
+        acceptText: qsTr("Replace")
+        rejectText: qsTr("Cancel")
+        onAccepted: PromptController.replaceLibraryWithMarkdownFolder(root.pendingImportMarkdownFolderUrl)
+    }
 
-        Label {
-            width: parent.width
-            wrapMode: Text.WordWrap
-            text: qsTr("Promout is a local-first prompt management application for reusable, branching prompt assets.")
-        }
+    PromoutMessageWindow {
+        id: confirmDeletePromptDialog
+        ownerWindow: root
+        title: qsTr("Move Prompt to Trash?")
+        messageText: qsTr("Move '%1' and its subtree (%2 prompt(s)) to Trash? You can restore it later from the Trash view.")
+                     .arg(root.pendingDeletePromptTitle)
+                     .arg(PromptController.subtreeCount(root.pendingDeletePromptId))
+        acceptText: qsTr("Move to Trash")
+        rejectText: qsTr("Cancel")
+        onAccepted: PromptController.deletePrompt(root.pendingDeletePromptId)
+    }
+
+    PromoutMessageWindow {
+        id: confirmPermanentDeletePromptDialog
+        ownerWindow: root
+        title: qsTr("Permanently Delete Prompt?")
+        messageText: qsTr("Permanently delete '%1' and its subtree (%2 prompt(s)) from Trash? This cannot be undone.")
+                     .arg(root.pendingPermanentDeletePromptTitle)
+                     .arg(PromptController.subtreeCount(root.pendingPermanentDeletePromptId))
+        acceptText: qsTr("Delete Permanently")
+        rejectText: qsTr("Cancel")
+        onAccepted: PromptController.permanentlyDeletePrompt(root.pendingPermanentDeletePromptId)
+    }
+
+    PromoutMessageWindow {
+        id: aboutDialog
+        ownerWindow: root
+        title: qsTr("About Promout")
+        messageText: qsTr("Promout is a local-first prompt management application for reusable, branching prompt assets.\n\nApplication version: %1\nDatabase schema version: %2")
+                     .arg(AppCore.appVersion)
+                     .arg(PromptController.databaseSchemaVersion)
+        showRejectButton: false
+        acceptText: qsTr("OK")
     }
 }

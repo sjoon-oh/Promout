@@ -18,6 +18,10 @@
 #define PROMOUT_BACKEND_URI "Promout.Backend"
 #endif
 
+#ifndef PROMOUT_VERSION
+#define PROMOUT_VERSION "0.8.7"
+#endif
+
 int main(int argc, char *argv[])
 {
     // Do not force a Qt Quick Controls style here. Let Qt choose the platform/default
@@ -28,7 +32,7 @@ int main(int argc, char *argv[])
     QCoreApplication::setOrganizationName(QStringLiteral("Promout"));
     QCoreApplication::setOrganizationDomain(QStringLiteral("promout.local"));
     QCoreApplication::setApplicationName(QStringLiteral("Promout"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.8.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral(PROMOUT_VERSION));
     app.setWindowIcon(QIcon(QStringLiteral(":/icons/promout-256.png")));
 
     // These objects live longer than the QML engine and remain on the GUI thread.
