@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Window
 import Promout.Backend 1.0
 
 Pane {
@@ -16,6 +17,20 @@ Pane {
     signal promptRestoreRequested(string promptId)
     signal promptPermanentDeleteRequested(string promptId, string promptTitle)
 
+    property bool syncingSearchText: false
+    property bool syncingTagFilter: false
+    property Window ownerWindow: null
+
+    function syncTagFilterBox() {
+        if (!tagFilterBox) {
+            return
+        }
+        root.syncingTagFilter = true
+        const activeTag = PromptController.tagFilter
+        tagFilterBox.currentIndex = activeTag.length === 0 ? 0 : Math.max(0, PromptController.allTags.indexOf(activeTag) + 1)
+        root.syncingTagFilter = false
+    }
+
     padding: 12
     clip: true
 
@@ -24,6 +39,39 @@ Pane {
         color: theme.pane
         border.width: 1
         border.color: theme.border
+    }
+
+    Timer {
+        id: searchDebounceTimer
+        interval: 220
+        repeat: false
+        onTriggered: PromptController.setSearchText(searchField.text)
+    }
+
+    Connections {
+        target: PromptGraphModel
+
+        function onSearchTextChanged() {
+            if (searchField.text === PromptGraphModel.searchText) {
+                return
+            }
+            root.syncingSearchText = true
+            searchField.text = PromptGraphModel.searchText
+            root.syncingSearchText = false
+        }
+    }
+
+
+    Connections {
+        target: PromptController
+
+        function onTagsChanged() {
+            root.syncTagFilterBox()
+        }
+
+        function onTagFilterChanged() {
+            root.syncTagFilterBox()
+        }
     }
 
     ColumnLayout {
@@ -83,21 +131,114 @@ Pane {
             }
         }
 
-        TextField {
-            id: searchField
+        RowLayout {
             Layout.fillWidth: true
-            placeholderText: PromptController.trashMode ? qsTr("Filter Trash") : qsTr("Filter prompts")
-            text: PromptGraphModel.searchText
-            selectByMouse: true
-            onTextChanged: {
-                PromptGraphModel.searchText = text
+
+            TextField {
+                id: searchField
+                Layout.fillWidth: true
+                placeholderText: PromptController.trashMode ? qsTr("Search Trash") : qsTr("Search prompts")
+                text: ""
+                selectByMouse: true
+                onTextChanged: {
+                    if (!root.syncingSearchText) {
+                        searchDebounceTimer.restart()
+                    }
+                }
+                Keys.onEscapePressed: {
+                    if (PromptGraphModel.hasActiveSearch || searchField.text.length > 0) {
+                        PromptController.clearSearch()
+                    } else {
+                        PromptController.clearSelection()
+                    }
+                }
+                Component.onCompleted: {
+                    root.syncingSearchText = true
+                    text = PromptGraphModel.searchText
+                    root.syncingSearchText = false
+                }
+
+                background: Rectangle {
+                    radius: 10
+                    color: theme.field
+                    border.width: searchField.activeFocus ? 2 : 1
+                    border.color: searchField.activeFocus ? theme.accent : theme.borderSubtle
+                }
             }
 
-            background: Rectangle {
-                radius: 10
-                color: theme.field
-                border.width: searchField.activeFocus ? 2 : 1
-                border.color: searchField.activeFocus ? theme.accent : theme.borderSubtle
+            Button {
+                text: qsTr("Clear")
+                enabled: PromptGraphModel.hasActiveSearch || searchField.text.length > 0
+                onClicked: PromptController.clearSearch()
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 6
+            visible: PromptGraphModel.hasActiveSearch
+
+            ComboBox {
+                id: searchModeBox
+                Layout.fillWidth: true
+                model: [qsTr("Only matches"), qsTr("With ancestors"), qsTr("Matching subtrees")]
+                currentIndex: PromptGraphModel.searchMode
+                onActivated: index => PromptController.setSearchMode(index)
+            }
+
+            Label {
+                Layout.minimumWidth: 74
+                horizontalAlignment: Text.AlignRight
+                text: PromptGraphModel.searchResultCount === 0
+                      ? qsTr("0 results")
+                      : qsTr("%1 / %2")
+                            .arg(PromptGraphModel.currentSearchResultIndex + 1)
+                            .arg(PromptGraphModel.searchResultCount)
+                color: PromptGraphModel.searchResultCount === 0 ? theme.subtleText : theme.mutedText
+                font.pixelSize: 11
+            }
+
+            Button {
+                text: qsTr("Prev")
+                enabled: PromptGraphModel.searchResultCount > 0
+                onClicked: PromptController.selectPreviousSearchResult()
+            }
+
+            Button {
+                text: qsTr("Next")
+                enabled: PromptGraphModel.searchResultCount > 0
+                onClicked: PromptController.selectNextSearchResult()
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 6
+            visible: !PromptController.trashMode
+
+            Label {
+                text: qsTr("Tag")
+                color: theme.mutedText
+                font.pixelSize: 11
+            }
+
+            ComboBox {
+                id: tagFilterBox
+                Layout.fillWidth: true
+                model: [qsTr("All tags")].concat(PromptController.allTags)
+                onActivated: function(index) {
+                    if (root.syncingTagFilter) {
+                        return
+                    }
+                    PromptController.setTagFilter(index <= 0 ? "" : PromptController.allTags[index - 1])
+                }
+                Component.onCompleted: root.syncTagFilterBox()
+            }
+
+            Button {
+                text: qsTr("Manage")
+                enabled: PromptController.allTags.length > 0
+                onClicked: tagManagerWindow.open()
             }
         }
 
@@ -143,4 +284,144 @@ Pane {
             }
         }
     }
+
+    Window {
+        id: tagManagerWindow
+
+        title: qsTr("Manage Tags")
+        width: 440
+        height: 320
+        minimumWidth: 380
+        minimumHeight: 280
+        visible: false
+        modality: Qt.ApplicationModal
+        flags: Qt.Dialog
+        transientParent: root.ownerWindow
+        color: theme.pane
+
+        function open() {
+            selectedTagBox.currentIndex = PromptController.allTags.length > 0 ? 0 : -1
+            targetTagBox.currentIndex = PromptController.allTags.length > 1 ? 1 : 0
+            newTagNameField.text = ""
+            visible = true
+            raise()
+            requestActivate()
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            color: theme.pane
+            border.width: 1
+            border.color: theme.border
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 16
+            spacing: 10
+
+            Label {
+                text: qsTr("Rename, merge, or delete normalized tags. Prompt tag text is updated automatically.")
+                color: theme.mutedText
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
+
+            ComboBox {
+                id: selectedTagBox
+                Layout.fillWidth: true
+                model: PromptController.allTags
+            }
+
+            TextField {
+                id: newTagNameField
+                Layout.fillWidth: true
+                placeholderText: qsTr("New tag name")
+                selectByMouse: true
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Button {
+                    text: qsTr("Rename")
+                    enabled: selectedTagBox.currentIndex >= 0 && newTagNameField.text.trim().length > 0
+                    onClicked: PromptController.renameTag(selectedTagBox.currentText, newTagNameField.text)
+                }
+
+                Button {
+                    text: qsTr("Delete")
+                    enabled: selectedTagBox.currentIndex >= 0
+                    onClicked: {
+                        deleteTagDialog.tagName = selectedTagBox.currentText
+                        deleteTagDialog.open()
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: theme.border
+            }
+
+            Label {
+                text: qsTr("Merge selected tag into")
+                color: theme.mutedText
+                font.pixelSize: 11
+            }
+
+            ComboBox {
+                id: targetTagBox
+                Layout.fillWidth: true
+                model: PromptController.allTags
+            }
+
+            Button {
+                text: qsTr("Merge")
+                enabled: selectedTagBox.currentIndex >= 0
+                         && targetTagBox.currentIndex >= 0
+                         && selectedTagBox.currentText !== targetTagBox.currentText
+                onClicked: {
+                    mergeTagDialog.sourceTag = selectedTagBox.currentText
+                    mergeTagDialog.targetTag = targetTagBox.currentText
+                    mergeTagDialog.open()
+                }
+            }
+
+            Item { Layout.fillHeight: true }
+
+            Button {
+                Layout.alignment: Qt.AlignRight
+                text: qsTr("Close")
+                onClicked: tagManagerWindow.close()
+            }
+        }
+    }
+
+    PromoutMessageWindow {
+        id: mergeTagDialog
+        property string sourceTag: ""
+        property string targetTag: ""
+        ownerWindow: tagManagerWindow
+        title: qsTr("Merge Tag")
+        messageText: qsTr("Merge #%1 into #%2? This updates every affected prompt.").arg(sourceTag).arg(targetTag)
+        acceptText: qsTr("Merge")
+        rejectText: qsTr("Cancel")
+        onAccepted: PromptController.mergeTags(sourceTag, targetTag)
+    }
+
+    PromoutMessageWindow {
+        id: deleteTagDialog
+        property string tagName: ""
+        ownerWindow: tagManagerWindow
+        title: qsTr("Delete Tag")
+        messageText: qsTr("Delete #%1 from every prompt? Prompt content is not deleted.").arg(tagName)
+        acceptText: qsTr("Delete Tag")
+        rejectText: qsTr("Cancel")
+        danger: true
+        onAccepted: PromptController.deleteTag(tagName)
+    }
+
 }

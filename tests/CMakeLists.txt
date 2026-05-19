@@ -21,3 +21,28 @@ target_link_libraries(test_promptrepository
 )
 
 add_test(NAME promptrepository COMMAND test_promptrepository)
+
+add_executable(test_promptgraphmodel
+    test_promptgraphmodel.cpp
+)
+
+target_link_libraries(test_promptgraphmodel
+    PRIVATE
+        Promout_core
+        Qt6::Test
+)
+
+add_test(NAME promptgraphmodel COMMAND test_promptgraphmodel)
+
+
+add_executable(test_promptcommandregistry
+    test_promptcommandregistry.cpp
+)
+
+target_link_libraries(test_promptcommandregistry
+    PRIVATE
+        Promout_core
+        Qt6::Test
+)
+
+add_test(NAME promptcommandregistry COMMAND test_promptcommandregistry)

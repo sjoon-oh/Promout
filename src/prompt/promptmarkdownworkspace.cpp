@@ -227,6 +227,18 @@ bool writeTextFile(const QString &file_path, const QString &text, QString *error
     return true;
 }
 
+
+PromptNode materializedExportNode(const PromptNode &node)
+{
+    PromptNode export_node = node;
+    if (node.isLinked() && !node.hasBrokenLink()) {
+        export_node.body = node.effectiveBody();
+        export_node.description = node.effectiveDescription();
+        export_node.tags = node.effectiveTags();
+    }
+    return export_node;
+}
+
 QHash<QString, QVector<PromptNode>> childrenByParent(const QVector<PromptNode> &nodes)
 {
     QHash<QString, QVector<PromptNode>> children;
@@ -255,7 +267,8 @@ bool exportNodeDirectory(const PromptNode &node,
         return false;
     }
 
-    const QString markdown = frontmatterForNode(node) + QStringLiteral("\n") + node.body;
+    const PromptNode export_node = materializedExportNode(node);
+    const QString markdown = frontmatterForNode(export_node) + QStringLiteral("\n") + export_node.body;
     if (!writeTextFile(QDir(directory_path).filePath(QStringLiteral("prompt.md")), markdown, error_message)) {
         return false;
     }
@@ -446,7 +459,8 @@ QString generatedImportId()
 
 bool PromptMarkdownWorkspace::exportPromptToFile(const PromptNode &node, const QString &file_path, QString *error_message)
 {
-    const QString markdown = frontmatterForNode(node) + QStringLiteral("\n") + node.body;
+    const PromptNode export_node = materializedExportNode(node);
+    const QString markdown = frontmatterForNode(export_node) + QStringLiteral("\n") + export_node.body;
     return writeTextFile(file_path, markdown, error_message);
 }
 

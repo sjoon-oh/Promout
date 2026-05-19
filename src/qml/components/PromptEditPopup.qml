@@ -93,6 +93,66 @@ Window {
         requestActivate()
     }
 
+
+    function normalizeTagInput(tag) {
+        let value = String(tag).trim()
+        while (value.startsWith("#")) {
+            value = value.substring(1).trim()
+        }
+        return value
+    }
+
+    function tagParts() {
+        return tagsField.text.split(",")
+    }
+
+    function currentTagPrefix() {
+        const parts = root.tagParts()
+        return root.normalizeTagInput(parts.length === 0 ? "" : parts[parts.length - 1]).toLowerCase()
+    }
+
+    function tagSuggestions() {
+        const prefix = root.currentTagPrefix()
+        const existing = ({})
+        const parts = root.tagParts()
+        for (let i = 0; i < parts.length - 1; ++i) {
+            const tag = root.normalizeTagInput(parts[i]).toLowerCase()
+            if (tag.length > 0) {
+                existing[tag] = true
+            }
+        }
+
+        const matches = []
+        for (let i = 0; i < PromptController.allTags.length; ++i) {
+            const tag = PromptController.allTags[i]
+            const key = tag.toLowerCase()
+            if (existing[key]) {
+                continue
+            }
+            if (prefix.length === 0 || key.indexOf(prefix) === 0) {
+                matches.push(tag)
+            }
+            if (matches.length >= 8) {
+                break
+            }
+        }
+        return matches
+    }
+
+    function insertTagSuggestion(tag) {
+        const parts = root.tagParts()
+        if (parts.length === 0) {
+            tagsField.text = tag
+        } else {
+            parts[parts.length - 1] = " " + tag
+            tagsField.text = parts.map(function(part) { return root.normalizeTagInput(part) })
+                                  .filter(function(part) { return part.length > 0 })
+                                  .join(", ")
+        }
+        root.markDirty()
+        tagsField.forceActiveFocus()
+    }
+
     Rectangle {
         anchors.fill: parent
         color: theme.pane
@@ -153,20 +213,6 @@ Window {
                 }
             }
 
-            ToolButton {
-                id: closeButton
-                text: qsTr("×")
-                font.pixelSize: 20
-                implicitWidth: 34
-                implicitHeight: 30
-                onClicked: root.close()
-                background: Rectangle {
-                    radius: 10
-                    color: closeButton.down || closeButton.hovered ? theme.hover : "transparent"
-                    border.width: closeButton.down || closeButton.hovered ? 1 : 0
-                    border.color: theme.border
-                }
-            }
         }
 
         ScrollView {
@@ -255,6 +301,22 @@ Window {
                                 color: theme.field
                                 border.width: tagsField.activeFocus ? 2 : 1
                                 border.color: tagsField.activeFocus ? theme.accent : theme.borderSubtle
+                            }
+                        }
+
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            visible: tagsField.activeFocus && root.tagSuggestions().length > 0
+
+                            Repeater {
+                                model: root.tagSuggestions()
+
+                                Button {
+                                    text: qsTr("#%1").arg(modelData)
+                                    flat: true
+                                    onClicked: root.insertTagSuggestion(modelData)
+                                }
                             }
                         }
                     }

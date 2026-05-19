@@ -9,14 +9,17 @@ Promout is designed for people who reuse and evolve prompts across LLM workflows
 Current features include:
 
 - SQLite-backed local prompt library with ordered schema migrations, migration backups, soft-delete Trash, prompt revision history, and transaction-protected multi-step mutations.
-- Prompt tree navigator and branch overview graph.
-- Persisted graph node positions.
+- Prompt tree navigator, animated branch overview graph, and Ctrl/Cmd+K command palette for commands and prompt jumps.
+- Full-text prompt search across titles, bodies, descriptions, and normalized tags. Promout uses SQLite FTS5 when the bundled SQLite build supports it and falls back to deterministic SQL filtering when FTS5 is unavailable.
+- Search filter modes for only matches, matches plus ancestors, and matching subtrees, with result counts and previous/next result navigation shared by the outline and overview graph.
+- Normalized tag management with tag autocomplete, tag filtering, rename, merge, and delete operations.
+- Persisted graph node positions with adaptive auto-align that wraps long sibling/root lists across the canvas.
 - Modal child-window prompt editor for title, tags, description, and body.
 - Prompt revision history for meaningful edits, with old-revision viewing and restore support.
 - Markdown-style prompt preview in the inspector.
 - Current-prompt and root-to-current text statistics.
-- Clipboard actions for current prompt, root-to-current chain, selected chain parts, Markdown, and prompt path.
-- Prompt actions for root creation, branching, sibling duplication, soft delete to Trash, restore, permanent deletion with confirmation, moving under another node, and transaction-protected recursive branch copy.
+- Clipboard actions for current prompt, rendered root-to-current chain, selected chain parts, Markdown, and prompt path.
+- Prompt actions for root creation, branching, sibling duplication, soft delete to Trash, restore, permanent deletion with confirmation, moving under another node, and transaction-protected recursive branch copy. Creation actions open the editor only for the newly created prompt.
 - Undo/redo for core prompt actions including create, edit/rename/tag changes, tree move, sibling duplicate, recursive branch copy, soft delete, restore, and Overview position changes.
 - SQLite database backup import/export.
 - Markdown workspace import/export:
@@ -158,7 +161,7 @@ Database import replaces the current local database file, so export a backup fir
 
 ## Database schema and migrations
 
-Promout uses ordered SQLite migrations instead of ad-hoc table/column creation. The current schema target is version `5`, tracked in the `app_metadata` table using the `schema_version` key. Applied migrations are also recorded in `schema_migrations`.
+Promout uses ordered SQLite migrations instead of ad-hoc table/column creation. The current schema target is version `8`, tracked in the `app_metadata` table using the `schema_version` key. Applied migrations are also recorded in `schema_migrations`.
 
 Schema versions:
 
@@ -169,6 +172,15 @@ Schema versions:
 | 3 | Records current schema target metadata and Promout database identity fields. |
 | 4 | Adds `deleted_at` and Trash-related indexes for soft delete / restore workflows. |
 | 5 | Adds `prompt_revisions` for prompt version history and restore workflows. |
+| 6 | Adds optional SQLite FTS5 full-text indexing for active prompts, with SQL fallback when FTS5 is unavailable. |
+| 7 | Adds normalized `tags` and `prompt_tags` tables while keeping the legacy `prompt_nodes.tags` cache for Markdown/QML/FTS compatibility. |
+| 8 | Adds `prompt_links` for true prompt reference/alias nodes that point to original prompts without duplicating body content. |
+
+The v7 tag migration parses old comma-separated prompt tags into normalized `tags` and `prompt_tags` rows. The `prompt_nodes.tags` column remains as a deterministic comma-separated cache so existing Markdown exports, QML roles, revisions, and FTS indexing remain compatible. Repository tag operations keep this cache synchronized.
+
+The v8 prompt link migration stores alias/reference relationships in `prompt_links`. Linked prompt rows keep their own tree position and alias title, while body/description/tags are resolved from the original prompt at display/copy time. Markdown export materializes linked content for Git-friendly portability; SQLite remains the source of truth for preserving true alias relationships.
+
+The v6 FTS5 index is optional. When FTS5 is available, Promout creates `prompt_nodes_fts` and database triggers that keep it synchronized with active prompt rows. Soft-deleted prompts are removed from the active search index and restored prompts are reinserted. When FTS5 is unavailable, migration still succeeds and repository search uses SQL `LIKE` fallback over the same fields.
 
 Fresh databases start at version `0` and apply all migrations in order. Older databases that predate migration metadata are treated as legacy version `0`; migrations are idempotent, so existing `prompt_nodes` data is preserved while missing columns/indexes/metadata are added.
 
@@ -212,6 +224,65 @@ Important source areas:
 - `tests`: backend unit tests.
 
 ## Version log
+
+### 0.9.6
+
+- Added true prompt reference/alias links via the new `prompt_links` schema migration.
+- Kept explicit deep-copy branch behavior separate from reference creation: UI labels now distinguish “Link Selected Prompt Here” and “Copy Branch Here”.
+- Added linked prompt status in the inspector and Overview cards, including Open Original and Unlink actions.
+- Updated copy/render/search paths to use effective linked content and report broken/circular reference cases instead of silently duplicating stale data.
+- Added repository and command-registry tests for link creation, unlinking/materialization, delete protection, alias-chain normalization, and command registration.
+
+### 0.9.5
+
+- Added a Ctrl/Cmd+K command palette that searches registered commands and prompts by title, tag, body excerpt, and path.
+- Added command palette actions for prompt creation, child creation, rename/edit, move target picking, clipboard copy, rendered-chain copy, exports, Markdown import, settings, Trash, and Library navigation.
+- Added prompt jump results and command registry tests for required command registration and context-sensitive enablement.
+
+### 0.9.4
+
+- Refined adaptive Overview auto-align into a rounded, right-growing tree layout that fans large child sets around their parent.
+- Added bouncier graph-card movement and creation animations plus fading ghost cards for disappearing nodes.
+- Made Overview edges follow cards continuously while a node is dragged, before the saved position is committed.
+- Matched the zoom badge height to the Overview action buttons and removed the redundant in-content editor close button.
+
+### 0.9.3
+
+- Decoupled navigator collapse from Overview map layout so folding outline branches no longer moves or hides canvas nodes.
+- Replaced the old single-column automatic Overview layout with a deterministic adaptive layout that wraps long sibling lists and root forests across the available canvas.
+- Added fluent Overview node motion/entry animations and edge fade pulses for generated, moved, and auto-aligned prompts.
+- Added graph-model regression tests for collapse-stable Overview layout and adaptive sibling wrapping.
+
+### 0.9.2
+
+- Fixed root prompt creation with empty tags by guaranteeing that normalized tag caches are stored as non-null empty strings instead of SQL NULL.
+- Added a repository regression test for creating a root prompt with empty title/description/tag text.
+
+### 0.9.1
+
+- Fixed prompt creation actions so Root/Branch/New Branch Here edit the newly created prompt only after creation succeeds, avoiding stale-current-selection editing.
+- Added explicit no-selection behavior: Promout now starts without auto-selecting the first prompt, and clicking blank outline/Overview space or pressing Escape clears the current selection.
+- Added a graph-model regression test for clearing selection.
+
+### 0.9.0
+
+- Added normalized `tags` and `prompt_tags` tables through schema migration v7 while preserving the old comma-separated prompt tag cache for compatibility.
+- Added tag autocomplete in prompt editors and tag filtering in the navigator.
+- Added tag rename, merge, and delete operations with confirmation for destructive tag removal/merge flows.
+- Added repository and graph-model tests for tag migration, tag operations, tag cache synchronization, and tag filtering.
+
+### 0.8.9
+
+- Added optional SQLite FTS5 full-text search over prompt titles, bodies, descriptions, and tags.
+- Added repository-level fallback search for SQLite builds without FTS5 and synchronized the FTS index through prompt insert/update/trash/restore/delete triggers.
+
+### 0.8.8
+
+- Replaced highlight-only search with real filtering in the navigator outline and Overview graph.
+- Search now matches prompt title, body, description, and tags with case-insensitive token matching.
+- Added search modes for only matches, matches with ancestors, and matching subtrees.
+- Added debounced search input, result counts, no-result empty states, and previous/next match navigation.
+- Added `PromptGraphModel` tests covering field matching, filter modes, result ordering, navigation, and selection preservation.
 
 ### 0.8.7
 

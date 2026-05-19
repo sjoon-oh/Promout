@@ -13,6 +13,20 @@
 class PromptRepository final
 {
 public:
+    struct PromptLink
+    {
+        QString alias_prompt_id;
+        QString target_prompt_id;
+        QString created_at;
+        QString updated_at;
+    };
+
+    enum class SearchBackend {
+        Auto,
+        Fts5,
+        Fallback
+    };
+
     PromptRepository() = default;
 
     [[nodiscard]] bool open(const QString &database_path = QString(), QString *error_message = nullptr);
@@ -33,6 +47,16 @@ public:
     [[nodiscard]] int nodeCount(QString *error_message = nullptr) const;
     [[nodiscard]] int trashCount(QString *error_message = nullptr) const;
     [[nodiscard]] int subtreeCount(const QString &id, QString *error_message = nullptr) const;
+    [[nodiscard]] bool isFullTextSearchAvailable(QString *error_message = nullptr) const;
+    [[nodiscard]] QStringList searchPromptIds(const QString &search_text, QString *error_message = nullptr) const;
+    [[nodiscard]] QStringList searchPromptIds(const QString &search_text, SearchBackend backend, QString *error_message = nullptr) const;
+    [[nodiscard]] bool rebuildFullTextSearchIndex(QString *error_message = nullptr);
+
+    [[nodiscard]] QStringList loadTagNames(QString *error_message = nullptr) const;
+    [[nodiscard]] QStringList promptIdsForTag(const QString &tag_name, QString *error_message = nullptr) const;
+    [[nodiscard]] bool renameTag(const QString &old_name, const QString &new_name, QString *error_message = nullptr);
+    [[nodiscard]] bool mergeTags(const QString &source_name, const QString &target_name, QString *error_message = nullptr);
+    [[nodiscard]] bool deleteTag(const QString &tag_name, QString *error_message = nullptr);
 
     [[nodiscard]] std::optional<PromptNode> createNode(const QString &parent_id,
                                                         const QString &title,
@@ -66,6 +90,13 @@ public:
                                                         const QString &new_parent_id,
                                                         const QString &root_title_override = QString(),
                                                         QString *error_message = nullptr);
+    [[nodiscard]] std::optional<PromptNode> createLinkedNode(const QString &parent_id,
+                                                            const QString &target_id,
+                                                            const QString &alias_title = QString(),
+                                                            QString *error_message = nullptr);
+    [[nodiscard]] bool unlinkNode(const QString &alias_id, QString *error_message = nullptr);
+    [[nodiscard]] std::optional<PromptLink> loadLinkForAlias(const QString &alias_id, QString *error_message = nullptr) const;
+    [[nodiscard]] bool hasLinksToPrompt(const QString &target_id, QString *error_message = nullptr) const;
 
     // Soft-delete / Trash API. removeNode() remains as a compatibility alias for trashNode().
     [[nodiscard]] bool trashNode(const QString &id, QString *error_message = nullptr);
@@ -91,10 +122,30 @@ private:
                                             QString *error_message = nullptr);
     [[nodiscard]] QVector<PromptNode> loadChildrenOf(const QString &parent_id, QString *error_message = nullptr) const;
     [[nodiscard]] QStringList subtreeIds(const QString &id, QString *error_message = nullptr) const;
+    [[nodiscard]] QString resolveLinkTargetId(const QString &id, QString *error_message = nullptr) const;
+    [[nodiscard]] QString resolveLinkTargetIdNoTransaction(const QString &id, QString *error_message = nullptr) const;
     [[nodiscard]] std::optional<PromptNode> copySubtreeRecursive(const QString &source_id,
                                                                  const QString &new_parent_id,
                                                                  const QString &root_title_override,
                                                                  QString *error_message);
+    [[nodiscard]] QStringList searchPromptIdsWithFts5(const QStringList &tokens,
+                                                      bool include_trashed,
+                                                      QString *error_message = nullptr) const;
+    [[nodiscard]] QStringList searchPromptIdsWithFallback(const QStringList &tokens,
+                                                          bool include_trashed,
+                                                          QString *error_message = nullptr) const;
+    [[nodiscard]] std::optional<QString> ensureTagNoTransaction(const QString &tag_name, QString *error_message = nullptr);
+    [[nodiscard]] bool setPromptTagsNoTransaction(const QString &prompt_id,
+                                                  const QString &tags,
+                                                  const QString &timestamp,
+                                                  bool touch_updated_at,
+                                                  QString *error_message = nullptr);
+    [[nodiscard]] bool refreshTagCacheForPromptsNoTransaction(const QStringList &prompt_ids,
+                                                              const QString &timestamp,
+                                                              bool touch_updated_at,
+                                                              QString *error_message = nullptr);
+    [[nodiscard]] QStringList promptIdsForTagIdNoTransaction(const QString &tag_id, bool include_trashed, QString *error_message = nullptr) const;
 
     DatabaseManager database_manager_;
+    int transaction_depth_ = 0;
 };

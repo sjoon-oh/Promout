@@ -19,7 +19,7 @@
 #endif
 
 #ifndef PROMOUT_VERSION
-#define PROMOUT_VERSION "0.8.7"
+#define PROMOUT_VERSION "0.9.6"
 #endif
 
 int main(int argc, char *argv[])

@@ -25,6 +25,45 @@ Pane {
         return Math.max(root.minimumZoom, Math.min(root.maximumZoom, value))
     }
 
+    function captureGhostCards() {
+        if (!nodeRepeater || nodeRepeater.count === 0) {
+            return
+        }
+
+        ghostCardModel.clear()
+        for (let i = 0; i < nodeRepeater.count; ++i) {
+            const card = nodeRepeater.itemAt(i)
+            if (!card || card.opacity <= 0) {
+                continue
+            }
+            ghostCardModel.append({
+                title: card.title,
+                tagsDisplay: card.tagsDisplay,
+                nodeX: card.x,
+                nodeY: card.y,
+                selected: card.isSelected,
+                matched: card.matchesSearch
+            })
+            if (ghostCardModel.count >= 80) {
+                break
+            }
+        }
+        ghostCleanupTimer.restart()
+    }
+
+    function liveEndpoint(nodeId, fallbackX, fallbackY, sourceSide) {
+        for (let i = 0; i < nodeRepeater.count; ++i) {
+            const card = nodeRepeater.itemAt(i)
+            if (card && card.nodeId === nodeId) {
+                return {
+                    x: sourceSide ? card.x + card.width : card.x,
+                    y: card.y + card.height / 2
+                }
+            }
+        }
+        return { x: fallbackX, y: fallbackY }
+    }
+
     clip: true
 
     background: Item {}
@@ -58,32 +97,75 @@ Pane {
                 scale: root.zoom
                 transformOrigin: Item.TopLeft
 
+                ListModel {
+                    id: ghostCardModel
+                }
+
+                Timer {
+                    id: ghostCleanupTimer
+                    interval: 260
+                    repeat: false
+                    onTriggered: ghostCardModel.clear()
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton
+                    onClicked: PromptController.clearSelection()
+                }
+
                 Canvas {
                     id: edgeCanvas
                     anchors.fill: parent
+                    opacity: 1
+
+                    function repaintWithPulse() {
+                        requestPaint()
+                        edgePulse.restart()
+                    }
+
+                    SequentialAnimation {
+                        id: edgePulse
+                        alwaysRunToEnd: false
+                        NumberAnimation { target: edgeCanvas; property: "opacity"; to: 0.42; duration: 55; easing.type: Easing.OutCubic }
+                        NumberAnimation { target: edgeCanvas; property: "opacity"; to: 1.0; duration: 180; easing.type: Easing.OutCubic }
+                    }
 
                     onPaint: {
                         const ctx = getContext("2d")
                         ctx.clearRect(0, 0, width, height)
-                        ctx.lineWidth = 2
-                        ctx.strokeStyle = theme.edge
+                        ctx.lineCap = "round"
+                        ctx.lineJoin = "round"
 
                         for (let i = 0; i < PromptGraphModel.edgeCount(); ++i) {
                             const edge = PromptGraphModel.edgeAt(i)
-                            const dx = Math.max(48, Math.abs(edge.targetX - edge.sourceX) / 2)
+                            const source = root.liveEndpoint(edge.sourceId, edge.sourceX, edge.sourceY, true)
+                            const target = root.liveEndpoint(edge.targetId, edge.targetX, edge.targetY, false)
+                            const dx = Math.max(48, Math.abs(target.x - source.x) / 2)
+                            ctx.lineWidth = edge.linkEdge ? 1.7 : 2.0
+                            ctx.strokeStyle = edge.linkEdge ? theme.accent : theme.edge
+                            if (ctx.setLineDash) {
+                                ctx.setLineDash(edge.linkEdge ? [7, 6] : [])
+                            }
                             ctx.beginPath()
-                            ctx.moveTo(edge.sourceX, edge.sourceY)
-                            ctx.bezierCurveTo(edge.sourceX + dx, edge.sourceY,
-                                              edge.targetX - dx, edge.targetY,
-                                              edge.targetX, edge.targetY)
+                            ctx.moveTo(source.x, source.y)
+                            ctx.bezierCurveTo(source.x + dx, source.y,
+                                              target.x - dx, target.y,
+                                              target.x, target.y)
                             ctx.stroke()
+                        }
+                        if (ctx.setLineDash) {
+                            ctx.setLineDash([])
                         }
                     }
 
                     Connections {
                         target: PromptGraphModel
+                        function onModelAboutToBeReset() {
+                            root.captureGhostCards()
+                        }
                         function onMapGeometryChanged() {
-                            edgeCanvas.requestPaint()
+                            edgeCanvas.repaintWithPulse()
                         }
                     }
 
@@ -93,9 +175,72 @@ Pane {
                 }
 
                 Repeater {
+                    id: ghostRepeater
+                    model: ghostCardModel
+
+                    Pane {
+                        x: nodeX
+                        y: nodeY
+                        width: 178
+                        height: 64
+                        padding: 8
+                        opacity: 0.58
+                        scale: 1.0
+                        z: 1
+
+                        background: Rectangle {
+                            radius: 12
+                            color: matched ? theme.searchMatch : selected ? theme.selection : theme.card
+                            border.width: selected ? 2 : 1
+                            border.color: selected ? theme.selection : matched ? theme.accent : theme.border
+                        }
+
+                        Column {
+                            anchors.fill: parent
+                            spacing: 4
+
+                            Label {
+                                width: parent.width
+                                text: title
+                                color: selected ? theme.selectionText : theme.text
+                                font.bold: true
+                                font.pixelSize: 13
+                                elide: Text.ElideRight
+                                maximumLineCount: 1
+                            }
+
+                            Label {
+                                width: parent.width
+                                text: tagsDisplay.length > 0 ? tagsDisplay : qsTr("No tags")
+                                color: selected ? theme.selectionText : theme.mutedText
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                                maximumLineCount: 1
+                            }
+                        }
+
+                        SequentialAnimation on opacity {
+                            running: true
+                            NumberAnimation { to: 0.0; duration: 210; easing.type: Easing.OutCubic }
+                        }
+
+                        NumberAnimation on scale {
+                            running: true
+                            to: 0.88
+                            duration: 210
+                            easing.type: Easing.OutBack
+                        }
+                    }
+                }
+
+                Repeater {
+                    id: nodeRepeater
                     model: PromptGraphModel
 
                     PromptNodeCard {
+                        z: 2
+                        onXChanged: edgeCanvas.requestPaint()
+                        onYChanged: edgeCanvas.requestPaint()
                         onClicked: promptId => PromptController.selectPrompt(promptId)
                         onDoubleClicked: promptId => {
                             PromptController.selectPrompt(promptId)
@@ -108,6 +253,24 @@ Pane {
                         onRestoreRequested: promptId => root.promptRestoreRequested(promptId)
                         onPermanentDeleteRequested: (promptId, promptTitle) => root.promptPermanentDeleteRequested(promptId, promptTitle)
                         onNodeMoved: (promptId, x, y) => PromptController.movePromptInOverview(promptId, x, y)
+                    }
+                }
+
+                Label {
+                    anchors.centerIn: parent
+                    visible: PromptGraphModel.hasActiveFilter && PromptGraphModel.visiblePromptCount === 0
+                    text: PromptGraphModel.hasActiveTagFilter && !PromptGraphModel.hasActiveSearch
+                              ? qsTr("No prompts with this tag")
+                              : qsTr("No matching prompts")
+                    color: theme.mutedText
+                    font.pixelSize: 14
+                    padding: 10
+
+                    background: Rectangle {
+                        radius: 10
+                        color: theme.card
+                        border.width: 1
+                        border.color: theme.border
                     }
                 }
             }
@@ -139,7 +302,10 @@ Pane {
                 font.pixelSize: 12
                 enabled: !PromptController.trashMode
                 onClicked: {
-                    PromptController.createRootPrompt()
+                    const promptId = PromptController.createRootPrompt()
+                    if (promptId.length === 0) {
+                        return
+                    }
                     edgeCanvas.requestPaint()
                     root.editCurrentRequested()
                 }
@@ -161,7 +327,10 @@ Pane {
                 enabled: PromptController.hasSelection && !PromptController.trashMode
                 font.pixelSize: 12
                 onClicked: {
-                    PromptController.createBranchFromSelected()
+                    const promptId = PromptController.createBranchFromSelected()
+                    if (promptId.length === 0) {
+                        return
+                    }
                     edgeCanvas.requestPaint()
                     root.editCurrentRequested()
                 }
@@ -199,13 +368,19 @@ Pane {
         }
 
         Label {
+            id: zoomBadge
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.margins: 14
+            height: overviewActionBar.height
             text: qsTr("Zoom %1% · drag nodes to reposition").arg(Math.round(root.zoom * 100))
             color: theme.mutedText
             font.pixelSize: 11
-            padding: 6
+            verticalAlignment: Text.AlignVCenter
+            leftPadding: 9
+            rightPadding: 9
+            topPadding: 0
+            bottomPadding: 0
 
             background: Rectangle {
                 radius: 9

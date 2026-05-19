@@ -16,4 +16,18 @@ struct PromptNode
     QString created_at;
     QString updated_at;
     QString deleted_at;
+
+    QString link_target_id;
+    QString link_target_title;
+    QString link_target_body;
+    QString link_target_description;
+    QString link_target_tags;
+    bool link_target_deleted = false;
+    bool link_target_missing = false;
+
+    [[nodiscard]] bool isLinked() const { return !link_target_id.isEmpty(); }
+    [[nodiscard]] bool hasBrokenLink() const { return isLinked() && (link_target_missing || link_target_deleted); }
+    [[nodiscard]] QString effectiveBody() const { return isLinked() && !hasBrokenLink() ? link_target_body : body; }
+    [[nodiscard]] QString effectiveDescription() const { return isLinked() && !hasBrokenLink() ? link_target_description : description; }
+    [[nodiscard]] QString effectiveTags() const { return isLinked() && !hasBrokenLink() ? link_target_tags : tags; }
 };

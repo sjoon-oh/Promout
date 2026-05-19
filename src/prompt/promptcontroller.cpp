@@ -1,4 +1,5 @@
 #include "prompt/promptcontroller.h"
+#include "prompt/promptcommandregistry.h"
 #include "prompt/promptmarkdownworkspace.h"
 #include "prompt/prompttreemodel.h"
 
@@ -30,6 +31,17 @@ int countWords(const QString &text)
         ++count;
     }
     return count;
+}
+
+
+QString normalizeTagFilterName(QString tag)
+{
+    tag = tag.trimmed();
+    while (tag.startsWith(QLatin1Char('#'))) {
+        tag.remove(0, 1);
+        tag = tag.trimmed();
+    }
+    return tag.simplified();
 }
 
 QString normalizedExportFormat(const QString &format)
@@ -74,7 +86,7 @@ qint64 chainCharacters(const QVector<PromptNode> &chain)
 {
     qint64 count = 0;
     for (const PromptNode &node : chain) {
-        count += node.body.size();
+        count += node.effectiveBody().size();
     }
     return count;
 }
@@ -83,7 +95,7 @@ qint64 chainBytes(const QVector<PromptNode> &chain)
 {
     qint64 count = 0;
     for (const PromptNode &node : chain) {
-        count += node.body.toUtf8().size();
+        count += node.effectiveBody().toUtf8().size();
     }
     return count;
 }
@@ -153,6 +165,26 @@ QString PromptController::selectedTags() const
     return selected_tags_;
 }
 
+bool PromptController::selectedIsLinkedPrompt() const
+{
+    return selected_is_linked_prompt_;
+}
+
+QString PromptController::selectedLinkTargetId() const
+{
+    return selected_link_target_id_;
+}
+
+QString PromptController::selectedLinkTargetTitle() const
+{
+    return selected_link_target_title_;
+}
+
+bool PromptController::selectedLinkBroken() const
+{
+    return selected_link_broken_;
+}
+
 QString PromptController::selectedPromptPath() const
 {
     const QVector<PromptNode> chain = selectedPromptChainNodes();
@@ -206,7 +238,7 @@ int PromptController::selectedChainWordCount() const
     int count = 0;
     const QVector<PromptNode> chain = selectedPromptChainNodes();
     for (const PromptNode &node : chain) {
-        count += countWords(node.body);
+        count += countWords(node.effectiveBody());
     }
     return count;
 }
@@ -314,6 +346,17 @@ int PromptController::selectedRevisionCount() const
     return error_message.isEmpty() ? revisions.size() : 0;
 }
 
+
+QStringList PromptController::allTags() const
+{
+    return all_tags_;
+}
+
+QString PromptController::tagFilter() const
+{
+    return tag_filter_;
+}
+
 bool PromptController::load()
 {
     if (repository_ == nullptr || graph_model_ == nullptr) {
@@ -367,6 +410,7 @@ void PromptController::showTrash()
     if (trash_mode_) {
         return;
     }
+    clearTagFilter();
     trash_mode_ = true;
     Q_EMIT trashModeChanged();
     refreshAndSelect(QString());
@@ -408,18 +452,75 @@ void PromptController::selectPrompt(const QString &id)
         return;
     }
 
-    graph_model_->selectPrompt(id);
+    const QString normalized_id = id.trimmed();
+    graph_model_->selectPrompt(normalized_id);
     if (tree_model_ != nullptr) {
-        tree_model_->selectPrompt(id);
+        tree_model_->selectPrompt(normalized_id);
     }
     updateSelectionFromModel();
 }
 
-void PromptController::createRootPrompt()
+void PromptController::clearSelection()
+{
+    selectPrompt(QString());
+}
+
+void PromptController::setSearchText(const QString &search_text)
+{
+    applySearchTextToModel(search_text);
+}
+
+void PromptController::setSearchMode(int search_mode)
+{
+    if (graph_model_ == nullptr) {
+        return;
+    }
+
+    graph_model_->setSearchMode(search_mode);
+}
+
+void PromptController::clearSearch()
+{
+    applySearchTextToModel(QString());
+}
+
+void PromptController::selectNextSearchResult()
+{
+    if (graph_model_ == nullptr) {
+        return;
+    }
+
+    const QString selected_id = graph_model_->selectNextSearchResult();
+    if (selected_id.isEmpty()) {
+        return;
+    }
+    if (tree_model_ != nullptr) {
+        tree_model_->selectPrompt(selected_id);
+    }
+    updateSelectionFromModel();
+}
+
+void PromptController::selectPreviousSearchResult()
+{
+    if (graph_model_ == nullptr) {
+        return;
+    }
+
+    const QString selected_id = graph_model_->selectPreviousSearchResult();
+    if (selected_id.isEmpty()) {
+        return;
+    }
+    if (tree_model_ != nullptr) {
+        tree_model_->selectPrompt(selected_id);
+    }
+    updateSelectionFromModel();
+}
+
+QString PromptController::createRootPrompt()
 {
     if (repository_ == nullptr) {
         reportError(QStringLiteral("Prompt repository is not initialized."));
-        return;
+        return QString();
     }
 
     QString error_message;
@@ -431,7 +532,7 @@ void PromptController::createRootPrompt()
                                              &error_message);
     if (!node.has_value()) {
         reportError(QStringLiteral("Could not create root prompt: %1").arg(error_message));
-        return;
+        return QString();
     }
 
     const PromptNode created_node = *node;
@@ -458,42 +559,47 @@ void PromptController::createRootPrompt()
 
     if (refreshAndSelect(node->id)) {
         Q_EMIT userMessage(QStringLiteral("Created root prompt."));
+        return node->id;
     }
+    return QString();
 }
 
-void PromptController::createBranchFromSelected()
+QString PromptController::createBranchFromSelected()
 {
     if (!hasSelection()) {
-        createRootPrompt();
-        return;
+        return createRootPrompt();
     }
 
-    createBranchFromPrompt(selected_prompt_id_);
+    return createBranchFromPrompt(selected_prompt_id_);
 }
 
-void PromptController::createBranchFromPrompt(const QString &id)
+QString PromptController::createBranchFromPrompt(const QString &id)
 {
     if (repository_ == nullptr || graph_model_ == nullptr) {
         reportError(QStringLiteral("Prompt repository is not initialized."));
-        return;
+        return QString();
     }
 
-    const auto parent_node = graph_model_->nodeById(id);
+    const auto parent_node = graph_model_->nodeById(id.trimmed());
     if (!parent_node.has_value()) {
         reportError(QStringLiteral("The target prompt no longer exists."));
-        return;
+        return QString();
+    }
+    if (parent_node->hasBrokenLink()) {
+        reportError(QStringLiteral("Cannot branch from a broken prompt reference."));
+        return QString();
     }
 
     QString error_message;
     const auto node = repository_->createNode(parent_node->id,
                                              QStringLiteral("%1 Variant").arg(parent_node->title),
-                                             parent_node->body,
+                                             parent_node->effectiveBody(),
                                              QStringLiteral("Variant branched from %1.").arg(parent_node->title),
-                                             parent_node->tags,
+                                             parent_node->effectiveTags(),
                                              &error_message);
     if (!node.has_value()) {
         reportError(QStringLiteral("Could not create branch: %1").arg(error_message));
-        return;
+        return QString();
     }
 
     const PromptNode created_node = *node;
@@ -520,7 +626,9 @@ void PromptController::createBranchFromPrompt(const QString &id)
 
     if (refreshAndSelect(node->id)) {
         Q_EMIT userMessage(QStringLiteral("Created branch from %1.").arg(parent_node->title));
+        return node->id;
     }
+    return QString();
 }
 
 void PromptController::duplicateSelectedPromptAsSibling()
@@ -545,13 +653,17 @@ void PromptController::duplicatePromptAsSibling(const QString &id)
         reportError(QStringLiteral("The selected prompt no longer exists."));
         return;
     }
+    if (selected_node->hasBrokenLink()) {
+        reportError(QStringLiteral("Cannot duplicate a broken prompt reference."));
+        return;
+    }
 
     QString error_message;
     const auto duplicate = repository_->createNode(selected_node->parent_id,
                                                    QStringLiteral("%1 Copy").arg(selected_node->title),
-                                                   selected_node->body,
-                                                   selected_node->description,
-                                                   selected_node->tags,
+                                                   selected_node->effectiveBody(),
+                                                   selected_node->effectiveDescription(),
+                                                   selected_node->effectiveTags(),
                                                    &error_message);
     if (!duplicate.has_value()) {
         reportError(QStringLiteral("Could not duplicate prompt: %1").arg(error_message));
@@ -603,9 +715,22 @@ void PromptController::saveSelectedPrompt(const QString &title,
 
     const QString id = selected_prompt_id_;
     const QString new_title = title.trimmed().isEmpty() ? QStringLiteral("Untitled prompt") : title.trimmed();
-    const QString new_body = body;
-    const QString new_description = description;
-    const QString new_tags = tags;
+    QString new_body = body;
+    QString new_description = description;
+    QString new_tags = tags;
+
+    if (before->isLinked()) {
+        const bool content_changed = body != before->effectiveBody()
+            || description != before->effectiveDescription()
+            || tags != before->effectiveTags();
+        if (content_changed) {
+            reportError(QStringLiteral("Linked prompt aliases cannot edit original content. Open the original or unlink first."));
+            return;
+        }
+        new_body = before->body;
+        new_description = before->description;
+        new_tags = before->tags;
+    }
 
     QString error_message;
     if (!repository_->updateNode(id, new_title, new_body, new_description, new_tags, &error_message)) {
@@ -771,7 +896,12 @@ void PromptController::copyPromptToClipboard(const QString &id)
         return;
     }
 
-    copyTextToClipboard(node->body, QStringLiteral("Copied %1 to clipboard.").arg(node->title));
+    if (node->hasBrokenLink()) {
+        reportError(QStringLiteral("Cannot copy %1 because its prompt reference is broken.").arg(node->title));
+        return;
+    }
+
+    copyTextToClipboard(node->effectiveBody(), QStringLiteral("Copied %1 to clipboard.").arg(node->title));
 }
 
 void PromptController::copySelectedPromptWithAncestorsToClipboard()
@@ -797,8 +927,13 @@ void PromptController::copyPromptWithAncestorsToClipboard(const QString &id)
         return;
     }
 
-    const QString text = composePromptBodies(chain);
-    copyTextToClipboard(text,
+    QString compose_error;
+    const auto text = composePromptBodies(chain, &compose_error);
+    if (!text.has_value()) {
+        reportError(compose_error.isEmpty() ? QStringLiteral("Could not assemble prompt chain.") : compose_error);
+        return;
+    }
+    copyTextToClipboard(*text,
                         QStringLiteral("Copied %1 prompt parts from root to current prompt.").arg(chain.size()));
 }
 
@@ -825,6 +960,10 @@ void PromptController::copyPromptAsMarkdownToClipboard(const QString &id)
         return;
     }
 
+    if (selected_node->hasBrokenLink()) {
+        reportError(QStringLiteral("Cannot export %1 because its prompt reference is broken.").arg(selected_node->title));
+        return;
+    }
     copyTextToClipboard(composeMarkdownForNode(*selected_node), QStringLiteral("Copied current prompt as Markdown."));
 }
 
@@ -910,12 +1049,78 @@ void PromptController::linkSelectedPromptBranchUnder(const QString &new_parent_i
         reportError(QStringLiteral("The target parent prompt no longer exists."));
         return;
     }
-    if (new_parent_id == selected_prompt_id_) {
+    const auto source_node = graph_model_->nodeById(selected_prompt_id_);
+    const auto parent_node = graph_model_->nodeById(new_parent_id);
+    if (!source_node.has_value() || !parent_node.has_value()) {
+        reportError(QStringLiteral("The selected or target prompt no longer exists."));
+        return;
+    }
+
+    const QString source_id = selected_prompt_id_;
+    const QString effective_source_id = source_node->isLinked() ? source_node->link_target_id : source_id;
+    if (new_parent_id == source_id || (!effective_source_id.isEmpty() && new_parent_id == effective_source_id)) {
         reportError(QStringLiteral("A prompt cannot be linked under itself."));
         return;
     }
+    if (isDescendantOf(new_parent_id, source_id)
+        || (!effective_source_id.isEmpty() && effective_source_id != source_id && isDescendantOf(new_parent_id, effective_source_id))) {
+        reportError(QStringLiteral("Linking a prompt under its own target subtree would create a circular rendered chain."));
+        return;
+    }
+
+    auto alias_id = std::make_shared<QString>();
+    QString error_message;
+    const auto alias_node = repository_->createLinkedNode(new_parent_id,
+                                                          source_id,
+                                                          QStringLiteral("%1 Reference").arg(source_node->title),
+                                                          &error_message);
+    if (!alias_node.has_value()) {
+        reportError(QStringLiteral("Could not create prompt reference: %1").arg(error_message));
+        return;
+    }
+    *alias_id = alias_node->id;
+
+    pushUndoCommand(UndoCommand{
+        QStringLiteral("Create Prompt Reference"),
+        [this, alias_id](QString *error) {
+            return !alias_id->isEmpty() && repository_->permanentlyRemoveNode(*alias_id, error);
+        },
+        [this, source_id, new_parent_id, source_title = source_node->title, alias_id](QString *error) {
+            const auto alias = repository_->createLinkedNode(new_parent_id,
+                                                            source_id,
+                                                            QStringLiteral("%1 Reference").arg(source_title),
+                                                            error);
+            if (!alias.has_value()) {
+                return false;
+            }
+            *alias_id = alias->id;
+            return true;
+        },
+        [new_parent_id]() { return new_parent_id; },
+        [alias_id]() { return *alias_id; }
+    });
+
+    if (refreshAndSelect(alias_node->id)) {
+        Q_EMIT userMessage(QStringLiteral("Linked %1 under %2.").arg(source_node->title, parent_node->title));
+    }
+}
+
+void PromptController::copySelectedPromptBranchUnder(const QString &new_parent_id)
+{
+    if (repository_ == nullptr || graph_model_ == nullptr || !hasSelection()) {
+        reportError(QStringLiteral("No prompt is selected."));
+        return;
+    }
+    if (new_parent_id.isEmpty() || !graph_model_->nodeById(new_parent_id).has_value()) {
+        reportError(QStringLiteral("The target parent prompt no longer exists."));
+        return;
+    }
+    if (new_parent_id == selected_prompt_id_) {
+        reportError(QStringLiteral("A prompt cannot be copied under itself."));
+        return;
+    }
     if (isDescendantOf(new_parent_id, selected_prompt_id_)) {
-        reportError(QStringLiteral("A prompt cannot be linked under one of its own descendants."));
+        reportError(QStringLiteral("A prompt cannot be copied under one of its own descendants."));
         return;
     }
 
@@ -925,18 +1130,19 @@ void PromptController::linkSelectedPromptBranchUnder(const QString &new_parent_i
         reportError(QStringLiteral("The selected or target prompt no longer exists."));
         return;
     }
+
     const QString source_id = selected_prompt_id_;
     auto copied_root_id = std::make_shared<QString>();
     QString error_message;
-    const auto linked_root = repository_->copySubtree(source_id,
+    const auto copied_root = repository_->copySubtree(source_id,
                                                       new_parent_id,
-                                                      QStringLiteral("%1 Linked Copy").arg(source_node->title),
+                                                      QStringLiteral("%1 Copy").arg(source_node->title),
                                                       &error_message);
-    if (!linked_root.has_value()) {
+    if (!copied_root.has_value()) {
         reportError(QStringLiteral("Could not copy prompt branch: %1").arg(error_message));
         return;
     }
-    *copied_root_id = linked_root->id;
+    *copied_root_id = copied_root->id;
 
     pushUndoCommand(UndoCommand{
         QStringLiteral("Copy Branch"),
@@ -946,7 +1152,7 @@ void PromptController::linkSelectedPromptBranchUnder(const QString &new_parent_i
         [this, source_id, new_parent_id, source_title = source_node->title, copied_root_id](QString *error) {
             const auto copied = repository_->copySubtree(source_id,
                                                         new_parent_id,
-                                                        QStringLiteral("%1 Linked Copy").arg(source_title),
+                                                        QStringLiteral("%1 Copy").arg(source_title),
                                                         error);
             if (!copied.has_value()) {
                 return false;
@@ -958,8 +1164,49 @@ void PromptController::linkSelectedPromptBranchUnder(const QString &new_parent_i
         [copied_root_id]() { return *copied_root_id; }
     });
 
-    if (refreshAndSelect(linked_root->id)) {
+    if (refreshAndSelect(copied_root->id)) {
         Q_EMIT userMessage(QStringLiteral("Copied %1 as a branch under %2.").arg(source_node->title, parent_node->title));
+    }
+}
+
+void PromptController::openOriginalOfSelectedLink()
+{
+    if (graph_model_ == nullptr || !hasSelection() || !selected_is_linked_prompt_) {
+        reportError(QStringLiteral("The selected prompt is not a reference alias."));
+        return;
+    }
+    if (selected_link_broken_ || selected_link_target_id_.isEmpty()) {
+        reportError(QStringLiteral("The original prompt for this reference is not available."));
+        return;
+    }
+    if (!graph_model_->nodeById(selected_link_target_id_).has_value()) {
+        reportError(QStringLiteral("The original prompt is not visible in the current view."));
+        return;
+    }
+    selectPrompt(selected_link_target_id_);
+}
+
+void PromptController::unlinkSelectedPrompt()
+{
+    if (repository_ == nullptr || graph_model_ == nullptr || !hasSelection()) {
+        reportError(QStringLiteral("No prompt is selected."));
+        return;
+    }
+    const auto node = graph_model_->nodeById(selected_prompt_id_);
+    if (!node.has_value() || !node->isLinked()) {
+        reportError(QStringLiteral("The selected prompt is not a reference alias."));
+        return;
+    }
+
+    const QString alias_id = selected_prompt_id_;
+    QString error_message;
+    if (!repository_->unlinkNode(alias_id, &error_message)) {
+        reportError(QStringLiteral("Could not unlink prompt reference: %1").arg(error_message));
+        return;
+    }
+
+    if (refreshAndSelect(alias_id)) {
+        Q_EMIT userMessage(QStringLiteral("Unlinked %1 and materialized the current content.").arg(node->title));
     }
 }
 
@@ -1021,7 +1268,7 @@ void PromptController::autoAlignOverview()
     }
 
     graph_model_->autoAlign();
-    Q_EMIT userMessage(QStringLiteral("Overview layout reset to automatic alignment."));
+    Q_EMIT userMessage(QStringLiteral("Overview layout reset to adaptive alignment."));
 }
 
 void PromptController::exportSelectedPromptToFile(const QUrl &file_url, const QString &format)
@@ -1061,9 +1308,18 @@ void PromptController::exportSelectedPromptToFile(const QUrl &file_url, const QS
         return;
     }
 
+    PromptNode export_node = *selected_node;
+    if (export_node.hasBrokenLink()) {
+        reportError(QStringLiteral("Cannot export %1 because its prompt reference is broken.").arg(export_node.title));
+        return;
+    }
+    export_node.body = export_node.effectiveBody();
+    export_node.description = export_node.effectiveDescription();
+    export_node.tags = export_node.effectiveTags();
+
     if (normalized_format == QStringLiteral("markdown")) {
         QString error_message;
-        if (!PromptMarkdownWorkspace::exportPromptToFile(*selected_node, path, &error_message)) {
+        if (!PromptMarkdownWorkspace::exportPromptToFile(export_node, path, &error_message)) {
             reportError(QStringLiteral("Could not export Markdown prompt: %1").arg(error_message));
             return;
         }
@@ -1076,7 +1332,7 @@ void PromptController::exportSelectedPromptToFile(const QUrl &file_url, const QS
 
         QTextStream stream(&file);
         stream.setEncoding(QStringConverter::Utf8);
-        stream << selected_node->body;
+        stream << export_node.body;
         stream.flush();
 
         if (file.error() != QFileDevice::NoError) {
@@ -1312,8 +1568,13 @@ void PromptController::copyPromptSelectionToClipboard(const QStringList &ids)
         return;
     }
 
-    const QString text = composePromptBodies(selected_nodes);
-    copyTextToClipboard(text, QStringLiteral("Copied %1 selected prompt parts to clipboard.").arg(selected_nodes.size()));
+    QString compose_error;
+    const auto text = composePromptBodies(selected_nodes, &compose_error);
+    if (!text.has_value()) {
+        reportError(compose_error.isEmpty() ? QStringLiteral("Could not assemble selected prompt parts.") : compose_error);
+        return;
+    }
+    copyTextToClipboard(*text, QStringLiteral("Copied %1 selected prompt parts to clipboard.").arg(selected_nodes.size()));
 }
 
 QVariantList PromptController::selectedPromptRevisions() const
@@ -1416,6 +1677,188 @@ void PromptController::restoreRevision(const QString &revision_id)
     }
 }
 
+
+void PromptController::setTagFilter(const QString &tag_name)
+{
+    const QString normalized = normalizeTagFilterName(tag_name);
+    if (tag_filter_ == normalized) {
+        return;
+    }
+
+    tag_filter_ = normalized;
+    if (graph_model_ != nullptr) {
+        graph_model_->setTagFilter(tag_filter_);
+        const QString selected_id = graph_model_->selectedPromptId();
+        bool selected_visible = selected_id.isEmpty();
+        const int row_count = graph_model_->rowCount();
+        for (int row = 0; row < row_count; ++row) {
+            const QModelIndex index = graph_model_->index(row, 0);
+            if (graph_model_->data(index, PromptGraphModel::NodeIdRole).toString() == selected_id) {
+                selected_visible = true;
+                break;
+            }
+        }
+        if (!selected_visible) {
+            const auto first_node = graph_model_->firstVisibleNode();
+            graph_model_->selectPrompt(first_node.has_value() ? first_node->id : QString());
+        }
+        updateSelectionFromModel();
+    }
+    Q_EMIT tagFilterChanged();
+}
+
+void PromptController::clearTagFilter()
+{
+    setTagFilter(QString());
+}
+
+void PromptController::renameTag(const QString &old_name, const QString &new_name)
+{
+    if (repository_ == nullptr) {
+        reportError(QStringLiteral("Prompt repository is not initialized."));
+        return;
+    }
+
+    const QString previous_filter = tag_filter_;
+    QString error_message;
+    if (!repository_->renameTag(old_name, new_name, &error_message)) {
+        reportError(QStringLiteral("Could not rename tag: %1").arg(error_message));
+        return;
+    }
+
+    clearUndoRedo();
+    refreshTags();
+    const QString normalized_new = normalizeTagFilterName(new_name);
+    if (previous_filter.compare(normalizeTagFilterName(old_name), Qt::CaseInsensitive) == 0) {
+        setTagFilter(normalized_new);
+    }
+    refreshAndSelect(selected_prompt_id_);
+    Q_EMIT userMessage(QStringLiteral("Renamed tag %1 to %2.").arg(old_name.trimmed(), normalized_new));
+}
+
+void PromptController::mergeTags(const QString &source_name, const QString &target_name)
+{
+    if (repository_ == nullptr) {
+        reportError(QStringLiteral("Prompt repository is not initialized."));
+        return;
+    }
+
+    const QString previous_filter = tag_filter_;
+    QString error_message;
+    if (!repository_->mergeTags(source_name, target_name, &error_message)) {
+        reportError(QStringLiteral("Could not merge tags: %1").arg(error_message));
+        return;
+    }
+
+    clearUndoRedo();
+    refreshTags();
+    if (previous_filter.compare(normalizeTagFilterName(source_name), Qt::CaseInsensitive) == 0) {
+        setTagFilter(normalizeTagFilterName(target_name));
+    }
+    refreshAndSelect(selected_prompt_id_);
+    Q_EMIT userMessage(QStringLiteral("Merged tag %1 into %2.").arg(source_name.trimmed(), target_name.trimmed()));
+}
+
+void PromptController::deleteTag(const QString &tag_name)
+{
+    if (repository_ == nullptr) {
+        reportError(QStringLiteral("Prompt repository is not initialized."));
+        return;
+    }
+
+    QString error_message;
+    if (!repository_->deleteTag(tag_name, &error_message)) {
+        reportError(QStringLiteral("Could not delete tag: %1").arg(error_message));
+        return;
+    }
+
+    clearUndoRedo();
+    if (tag_filter_.compare(normalizeTagFilterName(tag_name), Qt::CaseInsensitive) == 0) {
+        setTagFilter(QString());
+    }
+    refreshTags();
+    refreshAndSelect(selected_prompt_id_);
+    Q_EMIT userMessage(QStringLiteral("Deleted tag %1 from prompts.").arg(tag_name.trimmed()));
+}
+
+
+QVariantList PromptController::commandPaletteCommands() const
+{
+    return PromptCommandRegistry::toVariantList(hasSelection(), trash_mode_);
+}
+
+QVariantList PromptController::promptPaletteItems() const
+{
+    QVariantList items;
+    if (graph_model_ == nullptr) {
+        return items;
+    }
+
+    const QVector<PromptNode> nodes = graph_model_->nodes();
+    items.reserve(nodes.size());
+    for (const PromptNode &node : nodes) {
+        const QVector<PromptNode> chain = promptChainNodes(node.id);
+        QStringList path_titles;
+        path_titles.reserve(chain.size());
+        for (const PromptNode &chain_node : chain) {
+            path_titles.push_back(chain_node.title);
+        }
+
+        QVariantMap item;
+        item.insert(QStringLiteral("id"), node.id);
+        item.insert(QStringLiteral("title"), node.title);
+        item.insert(QStringLiteral("path"), path_titles.join(QStringLiteral(" > ")));
+        item.insert(QStringLiteral("tags"), node.effectiveTags());
+        item.insert(QStringLiteral("description"), node.effectiveDescription());
+        item.insert(QStringLiteral("body"), node.effectiveBody().left(240));
+        item.insert(QStringLiteral("isLinked"), node.isLinked());
+        item.insert(QStringLiteral("linkTargetId"), node.link_target_id);
+        item.insert(QStringLiteral("linkTargetTitle"), node.link_target_title);
+        item.insert(QStringLiteral("linkBroken"), node.hasBrokenLink());
+        item.insert(QStringLiteral("parentId"), node.parent_id);
+        items.push_back(item);
+    }
+    return items;
+}
+
+void PromptController::moveSelectedPromptToRoot()
+{
+    if (repository_ == nullptr || graph_model_ == nullptr || !hasSelection()) {
+        reportError(QStringLiteral("No prompt is selected."));
+        return;
+    }
+
+    const auto moving_node = graph_model_->nodeById(selected_prompt_id_);
+    if (!moving_node.has_value()) {
+        reportError(QStringLiteral("The selected prompt no longer exists."));
+        return;
+    }
+    if (moving_node->parent_id.isEmpty()) {
+        Q_EMIT userMessage(QStringLiteral("%1 is already a root prompt.").arg(moving_node->title));
+        return;
+    }
+
+    const QString moving_id = selected_prompt_id_;
+    const QString old_parent_id = moving_node->parent_id;
+    QString error_message;
+    if (!repository_->updateNodeParent(moving_id, QString(), &error_message)) {
+        reportError(QStringLiteral("Could not move prompt to root: %1").arg(error_message));
+        return;
+    }
+
+    pushUndoCommand(UndoCommand{
+        QStringLiteral("Move Prompt to Root"),
+        [this, moving_id, old_parent_id](QString *error) { return repository_->updateNodeParent(moving_id, old_parent_id, error); },
+        [this, moving_id](QString *error) { return repository_->updateNodeParent(moving_id, QString(), error); },
+        [moving_id]() { return moving_id; },
+        [moving_id]() { return moving_id; }
+    });
+
+    if (refreshAndSelect(moving_id)) {
+        Q_EMIT userMessage(QStringLiteral("Moved %1 to root.").arg(moving_node->title));
+    }
+}
+
 QVariantList PromptController::selectedPromptChain() const
 {
     QVariantList items;
@@ -1427,7 +1870,9 @@ QVariantList PromptController::selectedPromptChain() const
         QVariantMap item;
         item.insert(QStringLiteral("id"), node.id);
         item.insert(QStringLiteral("title"), node.title);
-        item.insert(QStringLiteral("bodyPreview"), bodyPreview(node.body));
+        item.insert(QStringLiteral("bodyPreview"), bodyPreview(node.effectiveBody()));
+        item.insert(QStringLiteral("isLinked"), node.isLinked());
+        item.insert(QStringLiteral("linkBroken"), node.hasBrokenLink());
         item.insert(QStringLiteral("depth"), index);
         item.insert(QStringLiteral("isCurrent"), node.id == selected_prompt_id_);
         items.push_back(item);
@@ -1443,6 +1888,8 @@ bool PromptController::refreshAndSelect(const QString &preferred_id)
         return false;
     }
 
+    const QString current_search_text = graph_model_->searchText();
+
     QString error_message;
     const QVector<PromptNode> nodes = trash_mode_ ? repository_->loadTrashedNodes(&error_message) : repository_->loadNodes(&error_message);
     if (!error_message.isEmpty()) {
@@ -1453,14 +1900,16 @@ bool PromptController::refreshAndSelect(const QString &preferred_id)
     refreshCounts();
 
     graph_model_->setNodes(nodes);
+    if (!current_search_text.isEmpty()) {
+        applySearchTextToModel(current_search_text);
+    }
     if (tree_model_ != nullptr) {
         tree_model_->setNodes(nodes);
     }
 
-    QString id_to_select = preferred_id;
-    if (id_to_select.isEmpty() || !graph_model_->nodeById(id_to_select).has_value()) {
-        const auto first_node = graph_model_->firstVisibleNode();
-        id_to_select = first_node.has_value() ? first_node->id : QString();
+    QString id_to_select = preferred_id.trimmed();
+    if (!id_to_select.isEmpty() && !graph_model_->nodeById(id_to_select).has_value()) {
+        id_to_select.clear();
     }
 
     graph_model_->selectPrompt(id_to_select);
@@ -1469,6 +1918,34 @@ bool PromptController::refreshAndSelect(const QString &preferred_id)
     }
     updateSelectionFromModel();
     return true;
+}
+
+void PromptController::applySearchTextToModel(const QString &search_text)
+{
+    if (graph_model_ == nullptr) {
+        return;
+    }
+
+    const QString normalized = search_text.simplified();
+    if (normalized.isEmpty()) {
+        graph_model_->setSearchTextWithExternalMatches(QString(), QStringList());
+        return;
+    }
+
+    if (repository_ == nullptr || trash_mode_) {
+        graph_model_->setSearchText(normalized);
+        return;
+    }
+
+    QString error_message;
+    const QStringList match_ids = repository_->searchPromptIds(normalized, &error_message);
+    if (!error_message.isEmpty()) {
+        reportError(QStringLiteral("Prompt search failed; using local fallback: %1").arg(error_message));
+        graph_model_->setSearchText(normalized);
+        return;
+    }
+
+    graph_model_->setSearchTextWithExternalMatches(normalized, match_ids);
 }
 
 void PromptController::updateSelectionFromModel()
@@ -1486,6 +1963,10 @@ void PromptController::updateSelectionFromModel()
         selected_body_.clear();
         selected_description_.clear();
         selected_tags_.clear();
+        selected_is_linked_prompt_ = false;
+        selected_link_target_id_.clear();
+        selected_link_target_title_.clear();
+        selected_link_broken_ = false;
         if (tree_model_ != nullptr) {
             tree_model_->selectPrompt(QString());
         }
@@ -1499,9 +1980,13 @@ void PromptController::updateSelectionFromModel()
         tree_model_->selectPrompt(selected_prompt_id_);
     }
     selected_title_ = node->title;
-    selected_body_ = node->body;
-    selected_description_ = node->description;
-    selected_tags_ = node->tags;
+    selected_body_ = node->effectiveBody();
+    selected_description_ = node->effectiveDescription();
+    selected_tags_ = node->effectiveTags();
+    selected_is_linked_prompt_ = node->isLinked();
+    selected_link_target_id_ = node->link_target_id;
+    selected_link_target_title_ = node->link_target_title;
+    selected_link_broken_ = node->hasBrokenLink();
     Q_EMIT selectedPromptChanged();
     Q_EMIT revisionHistoryChanged();
 }
@@ -1561,12 +2046,36 @@ bool PromptController::isDescendantOf(const QString &candidate_id, const QString
     return false;
 }
 
-QString PromptController::composePromptBodies(const QVector<PromptNode> &nodes) const
+std::optional<QString> PromptController::composePromptBodies(const QVector<PromptNode> &nodes, QString *error_message) const
 {
     QStringList parts;
     parts.reserve(nodes.size());
+
+    QSet<QString> visited_effective_prompt_ids;
     for (const PromptNode &node : nodes) {
-        const QString body = node.body.trimmed();
+        if (node.hasBrokenLink()) {
+            if (error_message != nullptr) {
+                if (node.link_target_missing) {
+                    *error_message = QStringLiteral("Prompt reference %1 points to a missing original.").arg(node.title);
+                } else {
+                    *error_message = QStringLiteral("Prompt reference %1 points to an original in Trash.").arg(node.title);
+                }
+            }
+            return std::nullopt;
+        }
+
+        const QString effective_id = node.isLinked() ? node.link_target_id : node.id;
+        if (!effective_id.isEmpty() && visited_effective_prompt_ids.contains(effective_id)) {
+            if (error_message != nullptr) {
+                *error_message = QStringLiteral("Circular or repeated prompt reference detected while assembling %1.").arg(node.title);
+            }
+            return std::nullopt;
+        }
+        if (!effective_id.isEmpty()) {
+            visited_effective_prompt_ids.insert(effective_id);
+        }
+
+        const QString body = node.effectiveBody().trimmed();
         if (!body.isEmpty()) {
             parts.push_back(body);
         }
@@ -1580,19 +2089,19 @@ QString PromptController::composeMarkdownForNode(const PromptNode &node) const
     lines << QStringLiteral("# %1").arg(node.title.trimmed().isEmpty() ? QStringLiteral("Untitled prompt") : node.title.trimmed());
     lines << QString();
 
-    if (!node.tags.trimmed().isEmpty()) {
-        lines << QStringLiteral("**Tags:** %1").arg(node.tags.trimmed());
+    if (!node.effectiveTags().trimmed().isEmpty()) {
+        lines << QStringLiteral("**Tags:** %1").arg(node.effectiveTags().trimmed());
         lines << QString();
     }
 
-    if (!node.description.trimmed().isEmpty()) {
+    if (!node.effectiveDescription().trimmed().isEmpty()) {
         lines << QStringLiteral("## Description");
-        lines << node.description.trimmed();
+        lines << node.effectiveDescription().trimmed();
         lines << QString();
     }
 
     lines << QStringLiteral("## Prompt");
-    lines << node.body;
+    lines << node.effectiveBody();
     lines << QString();
     return lines.join(QStringLiteral("\n"));
 }
@@ -1640,6 +2149,36 @@ void PromptController::refreshCounts()
     }
     if (old_trash_count != trash_count_) {
         Q_EMIT trashCountChanged();
+    }
+
+    refreshTags();
+}
+
+void PromptController::refreshTags()
+{
+    if (repository_ == nullptr) {
+        return;
+    }
+
+    QString error_message;
+    const QStringList tags = repository_->loadTagNames(&error_message);
+    if (!error_message.isEmpty()) {
+        reportError(QStringLiteral("Could not load tags: %1").arg(error_message));
+        return;
+    }
+
+    if (all_tags_ != tags) {
+        all_tags_ = tags;
+        Q_EMIT tagsChanged();
+    }
+
+    if (!tag_filter_.isEmpty()) {
+        const bool filter_exists = std::any_of(all_tags_.cbegin(), all_tags_.cend(), [&](const QString &tag) {
+            return tag.compare(tag_filter_, Qt::CaseInsensitive) == 0;
+        });
+        if (!filter_exists) {
+            setTagFilter(QString());
+        }
     }
 }
 

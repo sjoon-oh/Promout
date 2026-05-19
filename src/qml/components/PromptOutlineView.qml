@@ -19,7 +19,18 @@ ListView {
     clip: true
     model: PromptGraphModel
     boundsBehavior: Flickable.StopAtBounds
-    spacing: 3
+    spacing: 0
+
+    TapHandler {
+        acceptedButtons: Qt.LeftButton
+        gesturePolicy: TapHandler.ReleaseWithinBounds
+        onTapped: function(eventPoint, button) {
+            const row = root.indexAt(eventPoint.position.x, eventPoint.position.y + root.contentY)
+            if (row < 0) {
+                PromptController.clearSelection()
+            }
+        }
+    }
 
     delegate: ItemDelegate {
         id: rowDelegate
@@ -32,15 +43,20 @@ ListView {
         required property bool matchesSearch
         required property int childCount
         required property bool isCollapsed
+        required property bool outlineVisible
+        required property bool isLinked
+        required property string linkTargetTitle
+        required property bool linkBroken
 
         width: ListView.view.width
-        height: 34
+        height: outlineVisible ? 37 : 0
+        visible: outlineVisible
         highlighted: isSelected
         hoverEnabled: true
         leftPadding: 6
         rightPadding: 6
         topPadding: 0
-        bottomPadding: 0
+        bottomPadding: 3
         text: title
 
         background: Rectangle {
@@ -101,7 +117,7 @@ ListView {
             PromoutIcon {
                 Layout.preferredWidth: 14
                 Layout.preferredHeight: 14
-                name: rowDelegate.childCount > 0 ? "branch" : "prompt"
+                name: rowDelegate.isLinked ? "link" : rowDelegate.childCount > 0 ? "branch" : "prompt"
                 color: rowDelegate.isSelected ? theme.selectionText : theme.icon
                 strokeWidth: 1.6
             }
@@ -152,13 +168,33 @@ ListView {
                     root.promptEditRequested()
                 }
             }
+            MenuItem {
+                text: qsTr("Open Original")
+                visible: rowDelegate.isLinked && !PromptController.trashMode
+                enabled: !rowDelegate.linkBroken
+                onTriggered: {
+                    PromptController.selectPrompt(rowDelegate.nodeId)
+                    PromptController.openOriginalOfSelectedLink()
+                }
+            }
+            MenuItem {
+                text: qsTr("Unlink Reference")
+                visible: rowDelegate.isLinked && !PromptController.trashMode
+                enabled: !rowDelegate.linkBroken
+                onTriggered: {
+                    PromptController.selectPrompt(rowDelegate.nodeId)
+                    PromptController.unlinkSelectedPrompt()
+                }
+            }
             MenuSeparator {}
             MenuItem {
                 text: qsTr("New Branch Here")
                 visible: !PromptController.trashMode
                 onTriggered: {
-                    PromptController.createBranchFromPrompt(rowDelegate.nodeId)
-                    root.promptEditRequested()
+                    const promptId = PromptController.createBranchFromPrompt(rowDelegate.nodeId)
+                    if (promptId.length > 0) {
+                        root.promptEditRequested()
+                    }
                 }
             }
             MenuItem {
@@ -209,10 +245,16 @@ ListView {
                 onTriggered: PromptController.moveSelectedPromptUnder(rowDelegate.nodeId)
             }
             MenuItem {
-                text: qsTr("Copy Branch Here")
+                text: qsTr("Link Selected Prompt Here")
                 visible: !PromptController.trashMode
                 enabled: PromptController.hasSelection && PromptController.selectedPromptId !== rowDelegate.nodeId
                 onTriggered: PromptController.linkSelectedPromptBranchUnder(rowDelegate.nodeId)
+            }
+            MenuItem {
+                text: qsTr("Copy Branch Here")
+                visible: !PromptController.trashMode
+                enabled: PromptController.hasSelection && PromptController.selectedPromptId !== rowDelegate.nodeId
+                onTriggered: PromptController.copySelectedPromptBranchUnder(rowDelegate.nodeId)
             }
         }
 
@@ -220,5 +262,15 @@ ListView {
             PromptController.selectPrompt(rowDelegate.nodeId)
             root.promptSelected()
         }
+    }
+
+    Label {
+        anchors.centerIn: parent
+        visible: PromptGraphModel.hasActiveFilter && PromptGraphModel.visiblePromptCount === 0
+        text: PromptGraphModel.hasActiveTagFilter && !PromptGraphModel.hasActiveSearch
+                              ? qsTr("No prompts with this tag")
+                              : qsTr("No matching prompts")
+        color: theme.mutedText
+        font.pixelSize: 12
     }
 }

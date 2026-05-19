@@ -7,6 +7,7 @@
 #include <QPoint>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 #include <QVariantMap>
 #include <QVector>
 
@@ -18,6 +19,15 @@ class PromptGraphModel final : public QAbstractListModel
     Q_PROPERTY(int contentWidth READ contentWidth NOTIFY mapGeometryChanged)
     Q_PROPERTY(int contentHeight READ contentHeight NOTIFY mapGeometryChanged)
     Q_PROPERTY(QString searchText READ searchText WRITE setSearchText NOTIFY searchTextChanged)
+    Q_PROPERTY(int searchMode READ searchMode WRITE setSearchMode NOTIFY searchModeChanged)
+    Q_PROPERTY(bool hasActiveSearch READ hasActiveSearch NOTIFY searchTextChanged)
+    Q_PROPERTY(QString tagFilter READ tagFilter WRITE setTagFilter NOTIFY tagFilterChanged)
+    Q_PROPERTY(bool hasActiveTagFilter READ hasActiveTagFilter NOTIFY tagFilterChanged)
+    Q_PROPERTY(bool hasActiveFilter READ hasActiveFilter NOTIFY filterChanged)
+    Q_PROPERTY(int visiblePromptCount READ visiblePromptCount NOTIFY visiblePromptCountChanged)
+    Q_PROPERTY(int searchResultCount READ searchResultCount NOTIFY searchResultsChanged)
+    Q_PROPERTY(int currentSearchResultIndex READ currentSearchResultIndex NOTIFY searchResultsChanged)
+    Q_PROPERTY(QString currentSearchResultId READ currentSearchResultId NOTIFY searchResultsChanged)
 
 public:
     enum Role {
@@ -34,9 +44,21 @@ public:
         IsSelectedRole,
         ChildCountRole,
         IsCollapsedRole,
-        MatchesSearchRole
+        MatchesSearchRole,
+        OutlineVisibleRole,
+        IsLinkedRole,
+        LinkTargetIdRole,
+        LinkTargetTitleRole,
+        LinkBrokenRole
     };
     Q_ENUM(Role)
+
+    enum SearchMode {
+        SearchMatchesOnly = 0,
+        SearchMatchesWithAncestors = 1,
+        SearchMatchingSubtrees = 2
+    };
+    Q_ENUM(SearchMode)
 
     explicit PromptGraphModel(QObject *parent = nullptr);
 
@@ -57,16 +79,36 @@ public:
 
     [[nodiscard]] QString searchText() const;
     void setSearchText(const QString &search_text);
+    void setSearchTextWithExternalMatches(const QString &search_text, const QStringList &match_ids);
+    void clearExternalSearchMatches();
+    [[nodiscard]] int searchMode() const;
+    void setSearchMode(int search_mode);
+    [[nodiscard]] bool hasActiveSearch() const;
+    [[nodiscard]] QString tagFilter() const;
+    void setTagFilter(const QString &tag_filter);
+    [[nodiscard]] bool hasActiveTagFilter() const;
+    [[nodiscard]] bool hasActiveFilter() const;
+    [[nodiscard]] int visiblePromptCount() const;
+    [[nodiscard]] int searchResultCount() const;
+    [[nodiscard]] int currentSearchResultIndex() const;
+    [[nodiscard]] QString currentSearchResultId() const;
 
     Q_INVOKABLE void toggleCollapsed(const QString &id);
     Q_INVOKABLE void moveNode(const QString &id, int x, int y);
     Q_INVOKABLE void autoAlign();
     Q_INVOKABLE int edgeCount() const;
     Q_INVOKABLE QVariantMap edgeAt(int index) const;
+    Q_INVOKABLE QString selectNextSearchResult();
+    Q_INVOKABLE QString selectPreviousSearchResult();
 
 Q_SIGNALS:
     void selectedPromptIdChanged();
     void searchTextChanged();
+    void searchModeChanged();
+    void searchResultsChanged();
+    void tagFilterChanged();
+    void filterChanged();
+    void visiblePromptCountChanged();
     void mapGeometryChanged();
 
 private:
@@ -78,6 +120,7 @@ private:
         int y = 0;
         int child_count = 0;
         bool collapsed = false;
+        bool outline_visible = true;
     };
 
     struct MapEdge
@@ -88,6 +131,7 @@ private:
         int source_y = 0;
         int target_x = 0;
         int target_y = 0;
+        bool link_edge = false;
     };
 
     void rebuildMapItems();
@@ -96,14 +140,26 @@ private:
     void updateContentBounds();
     [[nodiscard]] int rowForId(const QString &id) const;
     [[nodiscard]] bool matchesSearch(const PromptNode &node) const;
+    void rebuildSearchFilter(const QHash<QString, QVector<PromptNode>> &children_by_parent);
+    void updateCurrentSearchResultIndex();
+    [[nodiscard]] QString selectAdjacentSearchResult(int direction);
+    [[nodiscard]] bool matchesTagFilter(const PromptNode &node) const;
 
     QVector<PromptNode> nodes_;
     QVector<MapItem> map_items_;
     QVector<MapEdge> map_edges_;
     QHash<QString, PromptNode> nodes_by_id_;
+    QSet<QString> exact_search_match_ids_;
+    QSet<QString> search_visible_ids_;
+    std::optional<QSet<QString>> external_search_match_ids_;
+    QVector<QString> search_result_ids_;
     QSet<QString> collapsed_ids_;
     QString selected_prompt_id_;
     QString search_text_;
+    QString tag_filter_;
+    QString tag_filter_key_;
+    int search_mode_ = SearchMatchesWithAncestors;
+    int current_search_result_index_ = -1;
     int content_width_ = 640;
     int content_height_ = 480;
 };

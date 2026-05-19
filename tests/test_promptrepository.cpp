@@ -113,8 +113,12 @@ class PromptRepositoryTest final : public QObject
 
 private Q_SLOTS:
     void createsUpdatesAndDeletesPromptTree();
+    void createsRootPromptWithEmptyTags();
     void freshDatabaseInitializesMigrationMetadata();
     void migratesLegacyDatabaseAndCreatesBackup();
+    void tagOperationsRenameMergeDeleteAndSynchronizePromptCaches();
+    void truePromptLinksAliasAndUnlink();
+    void truePromptLinksProtectOriginalAndAvoidAliasChains();
     void rejectsFutureSchemaVersion();
     void markdownWorkspaceRoundTripPreservesHierarchyAndMetadata();
     void subtreeCopyRollsBackPartialInsertOnFailure();
@@ -122,6 +126,8 @@ private Q_SLOTS:
     void controllerUndoRedoCreateAndSoftDelete();
     void controllerUndoRedoEditMoveDuplicateCopyRestoreAndOverviewPosition();
     void revisionHistoryCreatesAndRestoresPreviousState();
+    void fullTextSearchFindsFieldsAndStaysSynchronizedWhenAvailable();
+    void fallbackSearchFindsFieldsAndExcludesTrashedPrompts();
 };
 
 void PromptRepositoryTest::createsUpdatesAndDeletesPromptTree()
@@ -184,6 +190,37 @@ void PromptRepositoryTest::createsUpdatesAndDeletesPromptTree()
 
 
 
+void PromptRepositoryTest::createsRootPromptWithEmptyTags()
+{
+    QTemporaryDir temporary_dir;
+    QVERIFY(temporary_dir.isValid());
+
+    QString error_message;
+    PromptRepository repository;
+    QVERIFY2(repository.open(temporary_dir.filePath(QStringLiteral("empty-tags.sqlite3")), &error_message),
+             qPrintable(error_message));
+    QVERIFY2(repository.initializeSchema(&error_message), qPrintable(error_message));
+
+    const auto root = repository.createNode(QString(),
+                                            QString(),
+                                            QStringLiteral("Write your prompt here."),
+                                            QString(),
+                                            QString(),
+                                            &error_message);
+    QVERIFY2(root.has_value(), qPrintable(error_message));
+    QCOMPARE(root->parent_id, QString());
+    QCOMPARE(root->title, QStringLiteral("Untitled prompt"));
+    QCOMPARE(root->tags, QStringLiteral(""));
+    QVERIFY(!root->tags.isNull());
+
+    const QVector<PromptNode> nodes = repository.loadNodes(&error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    QCOMPARE(nodes.size(), 1);
+    QCOMPARE(nodes.first().tags, QStringLiteral(""));
+    QVERIFY(!nodes.first().tags.isNull());
+
+}
+
 void PromptRepositoryTest::freshDatabaseInitializesMigrationMetadata()
 {
     QTemporaryDir temporary_dir;
@@ -219,11 +256,255 @@ void PromptRepositoryTest::migratesLegacyDatabaseAndCreatesBackup()
     QCOMPARE(nodes.first().title, QStringLiteral("Legacy Root"));
     QCOMPARE(nodes.first().map_x, -1);
     QCOMPARE(nodes.first().map_y, -1);
+    QCOMPARE(nodes.first().tags, QStringLiteral("legacy,old"));
+
+    const QStringList expected_migrated_tags{QStringLiteral("legacy"), QStringLiteral("old")};
+    QCOMPARE(repository.loadTagNames(&error_message), expected_migrated_tags);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    const QStringList expected_legacy_ids{QStringLiteral("legacy-root")};
+    QCOMPARE(repository.promptIdsForTag(QStringLiteral("#legacy"), &error_message), expected_legacy_ids);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+
+    const QString check_connection_name = QStringLiteral("tag-migration-check-%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    {
+        QSqlDatabase check_database = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), check_connection_name);
+        check_database.setDatabaseName(database_path);
+        QVERIFY2(check_database.open(), qPrintable(check_database.lastError().text()));
+        QSqlQuery check_query(check_database);
+        QVERIFY2(check_query.exec(QStringLiteral("SELECT COUNT(*) FROM tags")), qPrintable(check_query.lastError().text()));
+        QVERIFY(check_query.next());
+        QCOMPARE(check_query.value(0).toInt(), 2);
+        QVERIFY2(check_query.exec(QStringLiteral("SELECT COUNT(*) FROM prompt_tags")), qPrintable(check_query.lastError().text()));
+        QVERIFY(check_query.next());
+        QCOMPARE(check_query.value(0).toInt(), 2);
+        check_database.close();
+    }
+    QSqlDatabase::removeDatabase(check_connection_name);
 
     const QStringList backup_files = QDir(temporary_dir.path()).entryList(
         QStringList{QStringLiteral("legacy.sqlite3.migration-v0-to-v%1-*.bak").arg(PromptRepository::targetSchemaVersion())},
         QDir::Files);
     QCOMPARE(backup_files.size(), 1);
+}
+
+
+void PromptRepositoryTest::tagOperationsRenameMergeDeleteAndSynchronizePromptCaches()
+{
+    QTemporaryDir temporary_dir;
+    QVERIFY(temporary_dir.isValid());
+
+    QString error_message;
+    PromptRepository repository;
+    QVERIFY2(repository.open(temporary_dir.filePath(QStringLiteral("tags.sqlite3")), &error_message), qPrintable(error_message));
+    QVERIFY2(repository.initializeSchema(&error_message), qPrintable(error_message));
+
+    const auto first = repository.createNode(QString(),
+                                             QStringLiteral("First"),
+                                             QStringLiteral("First body"),
+                                             QStringLiteral("First description"),
+                                             QStringLiteral("Alpha, beta, #alpha"),
+                                             &error_message);
+    QVERIFY2(first.has_value(), qPrintable(error_message));
+
+    const auto second = repository.createNode(QString(),
+                                              QStringLiteral("Second"),
+                                              QStringLiteral("Second body"),
+                                              QStringLiteral("Second description"),
+                                              QStringLiteral("beta,gamma"),
+                                              &error_message);
+    QVERIFY2(second.has_value(), qPrintable(error_message));
+
+    const QStringList expected_initial_tags{QStringLiteral("Alpha"), QStringLiteral("beta"), QStringLiteral("gamma")};
+    QCOMPARE(repository.loadTagNames(&error_message), expected_initial_tags);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+
+    QVERIFY2(repository.renameTag(QStringLiteral("beta"), QStringLiteral("Delta"), &error_message), qPrintable(error_message));
+    const QStringList expected_renamed_tags{QStringLiteral("Alpha"), QStringLiteral("Delta"), QStringLiteral("gamma")};
+    QCOMPARE(repository.loadTagNames(&error_message), expected_renamed_tags);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+
+    QStringList delta_ids = repository.promptIdsForTag(QStringLiteral("#delta"), &error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    std::sort(delta_ids.begin(), delta_ids.end());
+    QStringList expected_delta_ids{first->id, second->id};
+    std::sort(expected_delta_ids.begin(), expected_delta_ids.end());
+    QCOMPARE(delta_ids, expected_delta_ids);
+
+    QVector<PromptNode> nodes = repository.loadNodes(&error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    auto first_node = findPromptNode(nodes, first->id);
+    auto second_node = findPromptNode(nodes, second->id);
+    QVERIFY(first_node.has_value());
+    QVERIFY(second_node.has_value());
+    QCOMPARE(first_node->tags, QStringLiteral("Alpha,Delta"));
+    QCOMPARE(second_node->tags, QStringLiteral("Delta,gamma"));
+
+    error_message.clear();
+    QVERIFY(!repository.renameTag(QStringLiteral("Alpha"), QStringLiteral("delta"), &error_message));
+    QVERIFY2(error_message.contains(QStringLiteral("already exists")), qPrintable(error_message));
+    error_message.clear();
+
+    QVERIFY2(repository.mergeTags(QStringLiteral("gamma"), QStringLiteral("Delta"), &error_message), qPrintable(error_message));
+    nodes = repository.loadNodes(&error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    first_node = findPromptNode(nodes, first->id);
+    second_node = findPromptNode(nodes, second->id);
+    QVERIFY(first_node.has_value());
+    QVERIFY(second_node.has_value());
+    QCOMPARE(first_node->tags, QStringLiteral("Alpha,Delta"));
+    QCOMPARE(second_node->tags, QStringLiteral("Delta"));
+    const QStringList expected_merged_tags{QStringLiteral("Alpha"), QStringLiteral("Delta")};
+    QCOMPARE(repository.loadTagNames(&error_message), expected_merged_tags);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+
+    QVERIFY2(repository.deleteTag(QStringLiteral("Delta"), &error_message), qPrintable(error_message));
+    nodes = repository.loadNodes(&error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    first_node = findPromptNode(nodes, first->id);
+    second_node = findPromptNode(nodes, second->id);
+    QVERIFY(first_node.has_value());
+    QVERIFY(second_node.has_value());
+    QCOMPARE(first_node->tags, QStringLiteral("Alpha"));
+    QCOMPARE(second_node->tags, QString());
+    const QStringList expected_deleted_tags{QStringLiteral("Alpha")};
+    QCOMPARE(repository.loadTagNames(&error_message), expected_deleted_tags);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+
+    const QStringList fallback_ids = repository.searchPromptIds(QStringLiteral("Delta"), PromptRepository::SearchBackend::Fallback, &error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    QVERIFY(fallback_ids.isEmpty());
+}
+
+
+void PromptRepositoryTest::truePromptLinksAliasAndUnlink()
+{
+    QTemporaryDir temporary_dir;
+    QVERIFY(temporary_dir.isValid());
+
+    QString error_message;
+    PromptRepository repository;
+    QVERIFY2(repository.open(temporary_dir.filePath(QStringLiteral("links.sqlite3")), &error_message),
+             qPrintable(error_message));
+    QVERIFY2(repository.initializeSchema(&error_message), qPrintable(error_message));
+
+    const auto original = repository.createNode(QString(),
+                                                QStringLiteral("Original"),
+                                                QStringLiteral("Original body"),
+                                                QStringLiteral("Original description"),
+                                                QStringLiteral("linked,source"),
+                                                &error_message);
+    QVERIFY2(original.has_value(), qPrintable(error_message));
+
+    const auto parent = repository.createNode(QString(),
+                                             QStringLiteral("Reference Parent"),
+                                             QStringLiteral("Parent body"),
+                                             QString(),
+                                             QString(),
+                                             &error_message);
+    QVERIFY2(parent.has_value(), qPrintable(error_message));
+
+    const auto alias = repository.createLinkedNode(parent->id,
+                                                  original->id,
+                                                  QStringLiteral("Original Alias"),
+                                                  &error_message);
+    QVERIFY2(alias.has_value(), qPrintable(error_message));
+    QVERIFY(alias->isLinked());
+    QCOMPARE(alias->link_target_id, original->id);
+    QCOMPARE(alias->effectiveBody(), QStringLiteral("Original body"));
+    QCOMPARE(alias->effectiveDescription(), QStringLiteral("Original description"));
+    QCOMPARE(alias->effectiveTags(), QStringLiteral("linked,source"));
+
+    QVERIFY2(repository.updateNode(original->id,
+                                   QStringLiteral("Original"),
+                                   QStringLiteral("Updated original body"),
+                                   QStringLiteral("Updated original description"),
+                                   QStringLiteral("updated"),
+                                   &error_message),
+             qPrintable(error_message));
+
+    QVector<PromptNode> nodes = repository.loadNodes(&error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    const auto updated_alias = findPromptNode(nodes, alias->id);
+    QVERIFY(updated_alias.has_value());
+    QCOMPARE(updated_alias->effectiveBody(), QStringLiteral("Updated original body"));
+    QCOMPARE(updated_alias->effectiveTags(), QStringLiteral("updated"));
+
+    QVERIFY2(repository.unlinkNode(alias->id, &error_message), qPrintable(error_message));
+    nodes = repository.loadNodes(&error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    const auto unlinked = findPromptNode(nodes, alias->id);
+    QVERIFY(unlinked.has_value());
+    QVERIFY(!unlinked->isLinked());
+    QCOMPARE(unlinked->body, QStringLiteral("Updated original body"));
+    QCOMPARE(unlinked->description, QStringLiteral("Updated original description"));
+    QCOMPARE(unlinked->tags, QStringLiteral("updated"));
+    QVERIFY(!repository.hasLinksToPrompt(original->id, &error_message));
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+}
+
+void PromptRepositoryTest::truePromptLinksProtectOriginalAndAvoidAliasChains()
+{
+    QTemporaryDir temporary_dir;
+    QVERIFY(temporary_dir.isValid());
+
+    QString error_message;
+    PromptRepository repository;
+    QVERIFY2(repository.open(temporary_dir.filePath(QStringLiteral("link-protection.sqlite3")), &error_message),
+             qPrintable(error_message));
+    QVERIFY2(repository.initializeSchema(&error_message), qPrintable(error_message));
+
+    const auto original = repository.createNode(QString(),
+                                                QStringLiteral("Original"),
+                                                QStringLiteral("Original body"),
+                                                QString(),
+                                                QStringLiteral("source"),
+                                                &error_message);
+    QVERIFY2(original.has_value(), qPrintable(error_message));
+
+    const auto parent = repository.createNode(QString(),
+                                             QStringLiteral("Parent"),
+                                             QStringLiteral("Parent body"),
+                                             QString(),
+                                             QString(),
+                                             &error_message);
+    QVERIFY2(parent.has_value(), qPrintable(error_message));
+
+    const auto child_of_original = repository.createNode(original->id,
+                                                        QStringLiteral("Child of Original"),
+                                                        QStringLiteral("Child body"),
+                                                        QString(),
+                                                        QString(),
+                                                        &error_message);
+    QVERIFY2(child_of_original.has_value(), qPrintable(error_message));
+
+    error_message.clear();
+    const auto circular_alias = repository.createLinkedNode(child_of_original->id,
+                                                           original->id,
+                                                           QStringLiteral("Circular Alias"),
+                                                           &error_message);
+    QVERIFY(!circular_alias.has_value());
+    QVERIFY2(error_message.contains(QStringLiteral("circular")), qPrintable(error_message));
+    error_message.clear();
+
+    const auto alias = repository.createLinkedNode(parent->id,
+                                                  original->id,
+                                                  QStringLiteral("Alias"),
+                                                  &error_message);
+    QVERIFY2(alias.has_value(), qPrintable(error_message));
+    QVERIFY2(repository.hasLinksToPrompt(original->id, &error_message), qPrintable(error_message));
+
+    error_message.clear();
+    QVERIFY(!repository.permanentlyRemoveNode(original->id, &error_message));
+    QVERIFY2(error_message.contains(QStringLiteral("links to it")), qPrintable(error_message));
+    error_message.clear();
+
+    const auto alias_of_alias = repository.createLinkedNode(parent->id,
+                                                           alias->id,
+                                                           QStringLiteral("Alias of Alias"),
+                                                           &error_message);
+    QVERIFY2(alias_of_alias.has_value(), qPrintable(error_message));
+    QVERIFY(alias_of_alias->isLinked());
+    QCOMPARE(alias_of_alias->link_target_id, original->id);
 }
 
 void PromptRepositoryTest::rejectsFutureSchemaVersion()
@@ -547,9 +828,29 @@ void PromptRepositoryTest::controllerUndoRedoEditMoveDuplicateCopyRestoreAndOver
     QCOMPARE(repository.nodeCount(&error_message), count_before_duplicate + 1);
 
     controller.selectPrompt(root_b);
-    const int count_before_copy = repository.nodeCount(&error_message);
+    const int count_before_invalid_link = repository.nodeCount(&error_message);
+    controller.linkSelectedPromptBranchUnder(child);
+    QCOMPARE(repository.nodeCount(&error_message), count_before_invalid_link);
+
+    controller.selectPrompt(root_b);
+    const int count_before_link = repository.nodeCount(&error_message);
     controller.linkSelectedPromptBranchUnder(root_a);
-    QCOMPARE(repository.nodeCount(&error_message), count_before_copy + 2); // Root B plus its child subtree copy.
+    QCOMPARE(repository.nodeCount(&error_message), count_before_link + 1); // Reference alias only.
+    nodes = repository.loadNodes(&error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    const auto linked_alias = findPromptNode(nodes, controller.selectedPromptId());
+    QVERIFY(linked_alias.has_value());
+    QVERIFY(linked_alias->isLinked());
+    QCOMPARE(linked_alias->link_target_id, root_b);
+    controller.undo();
+    QCOMPARE(repository.nodeCount(&error_message), count_before_link);
+    controller.redo();
+    QCOMPARE(repository.nodeCount(&error_message), count_before_link + 1);
+
+    controller.selectPrompt(root_b);
+    const int count_before_copy = repository.nodeCount(&error_message);
+    controller.copySelectedPromptBranchUnder(root_a);
+    QCOMPARE(repository.nodeCount(&error_message), count_before_copy + 2); // Explicit deep copy of Root B plus child subtree.
     controller.undo();
     QCOMPARE(repository.nodeCount(&error_message), count_before_copy);
     controller.redo();
@@ -671,6 +972,125 @@ void PromptRepositoryTest::revisionHistoryCreatesAndRestoresPreviousState()
         return revision.title == QStringLiteral("Third Title") && revision.body == QStringLiteral("Third body");
     });
     QVERIFY(third_state_revision != revisions.cend());
+}
+
+
+void PromptRepositoryTest::fullTextSearchFindsFieldsAndStaysSynchronizedWhenAvailable()
+{
+    QTemporaryDir temporary_dir;
+    QVERIFY(temporary_dir.isValid());
+
+    QString error_message;
+    PromptRepository repository;
+    QVERIFY2(repository.open(temporary_dir.filePath(QStringLiteral("fts.sqlite3")), &error_message), qPrintable(error_message));
+    QVERIFY2(repository.initializeSchema(&error_message), qPrintable(error_message));
+
+    if (!repository.isFullTextSearchAvailable(&error_message)) {
+        QSKIP("SQLite FTS5 is not available in this Qt SQLite build.");
+    }
+
+    const auto root = repository.createNode(QString(),
+                                            QStringLiteral("Launch Checklist"),
+                                            QStringLiteral("Prepare the orbital transfer window."),
+                                            QStringLiteral("Mission operations template"),
+                                            QStringLiteral("flight,operations"),
+                                            &error_message);
+    QVERIFY2(root.has_value(), qPrintable(error_message));
+
+    const auto sibling = repository.createNode(QString(),
+                                               QStringLiteral("Recipe Notes"),
+                                               QStringLiteral("Bake bread slowly."),
+                                               QStringLiteral("Kitchen scratchpad"),
+                                               QStringLiteral("food"),
+                                               &error_message);
+    QVERIFY2(sibling.has_value(), qPrintable(error_message));
+
+    auto ids = repository.searchPromptIds(QStringLiteral("orbital"), PromptRepository::SearchBackend::Fts5, &error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    QCOMPARE(ids, QStringList{root->id});
+
+    ids = repository.searchPromptIds(QStringLiteral("Mission"), PromptRepository::SearchBackend::Fts5, &error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    QCOMPARE(ids, QStringList{root->id});
+
+    ids = repository.searchPromptIds(QStringLiteral("operations"), PromptRepository::SearchBackend::Fts5, &error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    QCOMPARE(ids, QStringList{root->id});
+
+    QVERIFY2(repository.updateNode(root->id,
+                                   QStringLiteral("Launch Checklist"),
+                                   QStringLiteral("Verify heliotrope guidance constraints."),
+                                   QStringLiteral("Mission operations template"),
+                                   QStringLiteral("flight,operations"),
+                                   &error_message),
+             qPrintable(error_message));
+
+    ids = repository.searchPromptIds(QStringLiteral("orbital"), PromptRepository::SearchBackend::Fts5, &error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    QVERIFY(ids.isEmpty());
+
+    ids = repository.searchPromptIds(QStringLiteral("heliotrope"), PromptRepository::SearchBackend::Fts5, &error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    QCOMPARE(ids, QStringList{root->id});
+
+    QVERIFY2(repository.trashNode(root->id, &error_message), qPrintable(error_message));
+    ids = repository.searchPromptIds(QStringLiteral("heliotrope"), PromptRepository::SearchBackend::Fts5, &error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    QVERIFY(ids.isEmpty());
+
+    QVERIFY2(repository.restoreNode(root->id, &error_message), qPrintable(error_message));
+    ids = repository.searchPromptIds(QStringLiteral("heliotrope"), PromptRepository::SearchBackend::Fts5, &error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    QCOMPARE(ids, QStringList{root->id});
+
+    QVERIFY2(repository.permanentlyRemoveNode(root->id, &error_message), qPrintable(error_message));
+    ids = repository.searchPromptIds(QStringLiteral("heliotrope"), PromptRepository::SearchBackend::Fts5, &error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    QVERIFY(ids.isEmpty());
+}
+
+void PromptRepositoryTest::fallbackSearchFindsFieldsAndExcludesTrashedPrompts()
+{
+    QTemporaryDir temporary_dir;
+    QVERIFY(temporary_dir.isValid());
+
+    QString error_message;
+    PromptRepository repository;
+    QVERIFY2(repository.open(temporary_dir.filePath(QStringLiteral("fallback.sqlite3")), &error_message), qPrintable(error_message));
+    QVERIFY2(repository.initializeSchema(&error_message), qPrintable(error_message));
+
+    const auto root = repository.createNode(QString(),
+                                            QStringLiteral("Safety Review"),
+                                            QStringLiteral("Check allocator ownership and shutdown paths."),
+                                            QStringLiteral("Concurrency checklist"),
+                                            QStringLiteral("cpp,safety"),
+                                            &error_message);
+    QVERIFY2(root.has_value(), qPrintable(error_message));
+
+    const auto other = repository.createNode(QString(),
+                                             QStringLiteral("Meeting Notes"),
+                                             QStringLiteral("Discuss roadmap."),
+                                             QStringLiteral("General planning"),
+                                             QStringLiteral("planning"),
+                                             &error_message);
+    QVERIFY2(other.has_value(), qPrintable(error_message));
+
+    auto ids = repository.searchPromptIds(QStringLiteral("allocator"), PromptRepository::SearchBackend::Fallback, &error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    QCOMPARE(ids, QStringList{root->id});
+
+    ids = repository.searchPromptIds(QStringLiteral("Concurrency"), PromptRepository::SearchBackend::Fallback, &error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    QCOMPARE(ids, QStringList{root->id});
+
+    ids = repository.searchPromptIds(QStringLiteral("#safety allocator"), PromptRepository::SearchBackend::Fallback, &error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    QCOMPARE(ids, QStringList{root->id});
+
+    QVERIFY2(repository.trashNode(root->id, &error_message), qPrintable(error_message));
+    ids = repository.searchPromptIds(QStringLiteral("allocator"), PromptRepository::SearchBackend::Fallback, &error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    QVERIFY(ids.isEmpty());
 }
 
 QTEST_MAIN(PromptRepositoryTest)

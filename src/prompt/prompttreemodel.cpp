@@ -108,13 +108,13 @@ QVariant PromptTreeModel::data(const QModelIndex &index, int role) const
     case NodeIdRole:
         return item->node.id;
     case BodyRole:
-        return item->node.body;
+        return item->node.effectiveBody();
     case DescriptionRole:
-        return item->node.description;
+        return item->node.effectiveDescription();
     case TagsRole:
-        return item->node.tags;
+        return item->node.effectiveTags();
     case TagsDisplayRole:
-        return tagsDisplay(item->node.tags);
+        return tagsDisplay(item->node.effectiveTags());
     case ChildCountRole:
         return static_cast<int>(item->children.size());
     case IsSelectedRole:
@@ -284,8 +284,8 @@ bool PromptTreeModel::matchesSearch(const PromptNode &node) const
     }
 
     const QString needle = search_text_.toCaseFolded();
-    return node.title.toCaseFolded().contains(needle) || node.body.toCaseFolded().contains(needle)
-        || node.description.toCaseFolded().contains(needle) || node.tags.toCaseFolded().contains(needle);
+    return node.title.toCaseFolded().contains(needle) || node.effectiveBody().toCaseFolded().contains(needle)
+        || node.effectiveDescription().toCaseFolded().contains(needle) || node.effectiveTags().toCaseFolded().contains(needle);
 }
 
 void PromptTreeModel::emitSubtreeDataChanged(TreeItem *item, const QVector<int> &roles)

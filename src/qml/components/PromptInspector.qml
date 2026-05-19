@@ -371,6 +371,42 @@ Pane {
                         StatRow { labelColor: theme.mutedText; labelText: qsTr("Parents"); valueText: root.statusValue(PromptController.selectedParentCount) }
                         StatRow { labelColor: theme.mutedText; labelText: qsTr("Children"); valueText: root.statusValue(PromptController.selectedDirectChildCount) }
                         StatRow { labelColor: theme.mutedText; labelText: qsTr("Tree neighbors"); valueText: root.statusValue(PromptController.selectedNeighborCount) }
+                        StatRow {
+                            labelColor: theme.mutedText
+                            labelText: qsTr("Type")
+                            valueText: !PromptController.hasSelection
+                                       ? qsTr("—")
+                                       : PromptController.selectedIsLinkedPrompt
+                                         ? (PromptController.selectedLinkBroken ? qsTr("Broken ref") : qsTr("Reference"))
+                                         : qsTr("Original")
+                        }
+                        StatRow {
+                            labelColor: theme.mutedText
+                            labelText: qsTr("Original")
+                            valueText: PromptController.selectedIsLinkedPrompt
+                                       ? (PromptController.selectedLinkTargetTitle.length > 0 ? PromptController.selectedLinkTargetTitle : qsTr("Missing"))
+                                       : qsTr("—")
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            visible: PromptController.selectedIsLinkedPrompt
+                            spacing: 6
+
+                            Button {
+                                Layout.fillWidth: true
+                                text: qsTr("Open Original")
+                                enabled: !PromptController.selectedLinkBroken
+                                onClicked: PromptController.openOriginalOfSelectedLink()
+                            }
+
+                            Button {
+                                Layout.fillWidth: true
+                                text: qsTr("Unlink")
+                                enabled: !PromptController.selectedLinkBroken
+                                onClicked: PromptController.unlinkSelectedPrompt()
+                            }
+                        }
                     }
                 }
             }

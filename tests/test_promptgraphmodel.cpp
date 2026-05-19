@@ -1,0 +1,349 @@
+#include <QtTest/QTest>
+
+#include <QSet>
+
+#include <algorithm>
+#include <limits>
+
+#include "prompt/promptgraphmodel.h"
+
+namespace
+{
+PromptNode makeNode(const QString &id,
+                    const QString &parent_id,
+                    const QString &title,
+                    const QString &body,
+                    const QString &description,
+                    const QString &tags,
+                    int sort_order)
+{
+    PromptNode node;
+    node.id = id;
+    node.parent_id = parent_id;
+    node.title = title;
+    node.body = body;
+    node.description = description;
+    node.tags = tags;
+    node.sort_order = sort_order;
+    node.map_x = -1;
+    node.map_y = -1;
+    node.created_at = QStringLiteral("2026-01-01T00:00:00.000Z");
+    node.updated_at = QStringLiteral("2026-01-01T00:00:00.000Z");
+    return node;
+}
+
+QVector<PromptNode> sampleNodes()
+{
+    return {
+        makeNode(QStringLiteral("root"), QString(), QStringLiteral("Root"), QStringLiteral("Root body"), QString(), QStringLiteral("core"), 0),
+        makeNode(QStringLiteral("alpha"),
+                 QStringLiteral("root"),
+                 QStringLiteral("Alpha Coding"),
+                 QStringLiteral("Write C++ and Qt prompts"),
+                 QStringLiteral("Shared reusable prompt context"),
+                 QStringLiteral("coding,qt"),
+                 0),
+        makeNode(QStringLiteral("debug"),
+                 QStringLiteral("alpha"),
+                 QStringLiteral("Debug Branch"),
+                 QStringLiteral("Investigate a segfault trace"),
+                 QStringLiteral("Failure analysis"),
+                 QStringLiteral("debug"),
+                 0),
+        makeNode(QStringLiteral("research"),
+                 QStringLiteral("root"),
+                 QStringLiteral("Research Notes"),
+                 QStringLiteral("Summarize paper evidence"),
+                 QStringLiteral("Shared citation workflow"),
+                 QStringLiteral("research,shared"),
+                 1),
+    };
+}
+
+QString nodeIdAt(const PromptGraphModel &model, int row)
+{
+    return model.data(model.index(row, 0), PromptGraphModel::NodeIdRole).toString();
+}
+
+bool matchesAt(const PromptGraphModel &model, int row)
+{
+    return model.data(model.index(row, 0), PromptGraphModel::MatchesSearchRole).toBool();
+}
+
+int rowOf(const PromptGraphModel &model, const QString &node_id)
+{
+    for (int row = 0; row < model.rowCount(); ++row) {
+        if (nodeIdAt(model, row) == node_id) {
+            return row;
+        }
+    }
+    return -1;
+}
+
+int nodeXAt(const PromptGraphModel &model, const QString &node_id)
+{
+    const int row = rowOf(model, node_id);
+    return row < 0 ? -1 : model.data(model.index(row, 0), PromptGraphModel::NodeXRole).toInt();
+}
+
+int nodeYAt(const PromptGraphModel &model, const QString &node_id)
+{
+    const int row = rowOf(model, node_id);
+    return row < 0 ? -1 : model.data(model.index(row, 0), PromptGraphModel::NodeYRole).toInt();
+}
+
+bool outlineVisibleAt(const PromptGraphModel &model, const QString &node_id)
+{
+    const int row = rowOf(model, node_id);
+    return row >= 0 && model.data(model.index(row, 0), PromptGraphModel::OutlineVisibleRole).toBool();
+}
+} // namespace
+
+class PromptGraphModelTest final : public QObject
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void filtersMatchesAcrossTitleBodyDescriptionAndTags();
+    void filtersWithAncestorsAndMatchingSubtrees();
+    void navigatesSearchResultsAndPreservesSelection();
+    void tagFilterShowsMatchesWithAncestors();
+    void tagFilterCombinesWithSearch();
+    void externalSearchMatchesDriveFiltering();
+    void clearSelectionLeavesNoSelectedNode();
+    void collapseKeepsOverviewLayoutStable();
+    void adaptiveLayoutWrapsLongSiblingLists();
+};
+
+void PromptGraphModelTest::filtersMatchesAcrossTitleBodyDescriptionAndTags()
+{
+    PromptGraphModel model;
+    model.setNodes(sampleNodes());
+    QCOMPARE(model.rowCount(), 4);
+
+    model.setSearchMode(PromptGraphModel::SearchMatchesOnly);
+
+    model.setSearchText(QStringLiteral("segfault"));
+    QCOMPARE(model.searchResultCount(), 1);
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(nodeIdAt(model, 0), QStringLiteral("debug"));
+    QVERIFY(matchesAt(model, 0));
+
+    model.setSearchText(QStringLiteral("citation"));
+    QCOMPARE(model.searchResultCount(), 1);
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(nodeIdAt(model, 0), QStringLiteral("research"));
+
+    model.setSearchText(QStringLiteral("#qt"));
+    QCOMPARE(model.searchResultCount(), 1);
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(nodeIdAt(model, 0), QStringLiteral("alpha"));
+
+    model.setSearchText(QStringLiteral("Alpha"));
+    QCOMPARE(model.searchResultCount(), 1);
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(nodeIdAt(model, 0), QStringLiteral("alpha"));
+}
+
+void PromptGraphModelTest::filtersWithAncestorsAndMatchingSubtrees()
+{
+    PromptGraphModel model;
+    model.setNodes(sampleNodes());
+
+    model.setSearchMode(PromptGraphModel::SearchMatchesWithAncestors);
+    model.setSearchText(QStringLiteral("segfault"));
+    QCOMPARE(model.searchResultCount(), 1);
+    QCOMPARE(model.rowCount(), 3);
+    QCOMPARE(nodeIdAt(model, 0), QStringLiteral("root"));
+    QCOMPARE(nodeIdAt(model, 1), QStringLiteral("alpha"));
+    QCOMPARE(nodeIdAt(model, 2), QStringLiteral("debug"));
+    QVERIFY(!matchesAt(model, 0));
+    QVERIFY(!matchesAt(model, 1));
+    QVERIFY(matchesAt(model, 2));
+
+    model.setSearchMode(PromptGraphModel::SearchMatchingSubtrees);
+    model.setSearchText(QStringLiteral("Alpha"));
+    QCOMPARE(model.searchResultCount(), 1);
+    QCOMPARE(model.rowCount(), 2);
+    QCOMPARE(nodeIdAt(model, 0), QStringLiteral("alpha"));
+    QCOMPARE(nodeIdAt(model, 1), QStringLiteral("debug"));
+    QCOMPARE(model.edgeCount(), 1);
+}
+
+void PromptGraphModelTest::navigatesSearchResultsAndPreservesSelection()
+{
+    PromptGraphModel model;
+    model.setNodes(sampleNodes());
+    model.selectPrompt(QStringLiteral("root"));
+    QCOMPARE(model.selectedPromptId(), QStringLiteral("root"));
+
+    model.setSearchMode(PromptGraphModel::SearchMatchesWithAncestors);
+    model.setSearchText(QStringLiteral("shared"));
+    QCOMPARE(model.selectedPromptId(), QStringLiteral("root"));
+    QCOMPARE(model.searchResultCount(), 2);
+    QCOMPARE(model.currentSearchResultIndex(), 0);
+
+    QCOMPARE(model.selectNextSearchResult(), QStringLiteral("alpha"));
+    QCOMPARE(model.selectedPromptId(), QStringLiteral("alpha"));
+    QCOMPARE(model.currentSearchResultIndex(), 0);
+
+    QCOMPARE(model.selectNextSearchResult(), QStringLiteral("research"));
+    QCOMPARE(model.selectedPromptId(), QStringLiteral("research"));
+    QCOMPARE(model.currentSearchResultIndex(), 1);
+
+    QCOMPARE(model.selectPreviousSearchResult(), QStringLiteral("alpha"));
+    QCOMPARE(model.selectedPromptId(), QStringLiteral("alpha"));
+    QCOMPARE(model.currentSearchResultIndex(), 0);
+
+    model.setSearchText(QStringLiteral("does-not-exist"));
+    QCOMPARE(model.searchResultCount(), 0);
+    QCOMPARE(model.rowCount(), 0);
+    QCOMPARE(model.selectedPromptId(), QStringLiteral("alpha"));
+
+    model.setSearchText(QString());
+    QCOMPARE(model.rowCount(), 4);
+    QCOMPARE(model.selectedPromptId(), QStringLiteral("alpha"));
+}
+
+
+
+void PromptGraphModelTest::tagFilterShowsMatchesWithAncestors()
+{
+    PromptGraphModel model;
+    model.setNodes(sampleNodes());
+
+    model.setTagFilter(QStringLiteral("#debug"));
+    QVERIFY(model.hasActiveTagFilter());
+    QVERIFY(model.hasActiveFilter());
+    QCOMPARE(model.visiblePromptCount(), 3);
+    QCOMPARE(model.rowCount(), 3);
+    QCOMPARE(nodeIdAt(model, 0), QStringLiteral("root"));
+    QCOMPARE(nodeIdAt(model, 1), QStringLiteral("alpha"));
+    QCOMPARE(nodeIdAt(model, 2), QStringLiteral("debug"));
+
+    model.setTagFilter(QStringLiteral("does-not-exist"));
+    QVERIFY(model.hasActiveTagFilter());
+    QCOMPARE(model.visiblePromptCount(), 0);
+    QCOMPARE(model.rowCount(), 0);
+
+    model.setTagFilter(QString());
+    QVERIFY(!model.hasActiveTagFilter());
+    QVERIFY(!model.hasActiveFilter());
+    QCOMPARE(model.visiblePromptCount(), 4);
+}
+
+void PromptGraphModelTest::tagFilterCombinesWithSearch()
+{
+    PromptGraphModel model;
+    model.setNodes(sampleNodes());
+    model.setSearchMode(PromptGraphModel::SearchMatchesWithAncestors);
+    model.setTagFilter(QStringLiteral("shared"));
+
+    model.setSearchText(QStringLiteral("citation"));
+    QCOMPARE(model.searchResultCount(), 1);
+    QCOMPARE(model.visiblePromptCount(), 2);
+    QCOMPARE(nodeIdAt(model, 0), QStringLiteral("root"));
+    QCOMPARE(nodeIdAt(model, 1), QStringLiteral("research"));
+    QVERIFY(matchesAt(model, 1));
+
+    model.setSearchText(QStringLiteral("segfault"));
+    QCOMPARE(model.searchResultCount(), 0);
+    QCOMPARE(model.visiblePromptCount(), 0);
+}
+
+void PromptGraphModelTest::externalSearchMatchesDriveFiltering()
+{
+    PromptGraphModel model;
+    model.setNodes(sampleNodes());
+    model.setSearchMode(PromptGraphModel::SearchMatchesWithAncestors);
+
+    model.setSearchTextWithExternalMatches(QStringLiteral("fts-only"), QStringList{QStringLiteral("research")});
+    QCOMPARE(model.searchText(), QStringLiteral("fts-only"));
+    QCOMPARE(model.searchResultCount(), 1);
+    QCOMPARE(model.rowCount(), 2);
+    QCOMPARE(nodeIdAt(model, 0), QStringLiteral("root"));
+    QCOMPARE(nodeIdAt(model, 1), QStringLiteral("research"));
+    QVERIFY(!matchesAt(model, 0));
+    QVERIFY(matchesAt(model, 1));
+
+    model.setSearchTextWithExternalMatches(QStringLiteral("fts-only"), QStringList{QStringLiteral("does-not-exist")});
+    QCOMPARE(model.searchResultCount(), 0);
+    QCOMPARE(model.rowCount(), 0);
+
+    model.setSearchText(QStringLiteral("segfault"));
+    QCOMPARE(model.searchResultCount(), 1);
+    QCOMPARE(model.rowCount(), 3);
+    QCOMPARE(nodeIdAt(model, 2), QStringLiteral("debug"));
+}
+
+
+void PromptGraphModelTest::clearSelectionLeavesNoSelectedNode()
+{
+    PromptGraphModel model;
+    model.setNodes(sampleNodes());
+
+    model.selectPrompt(QStringLiteral("alpha"));
+    QCOMPARE(model.selectedPromptId(), QStringLiteral("alpha"));
+
+    model.selectPrompt(QString());
+    QVERIFY(model.selectedPromptId().isEmpty());
+    for (int row = 0; row < model.rowCount(); ++row) {
+        QVERIFY(!model.data(model.index(row, 0), PromptGraphModel::IsSelectedRole).toBool());
+    }
+}
+
+
+void PromptGraphModelTest::collapseKeepsOverviewLayoutStable()
+{
+    PromptGraphModel model;
+    model.setNodes(sampleNodes());
+
+    const int debug_x = nodeXAt(model, QStringLiteral("debug"));
+    const int debug_y = nodeYAt(model, QStringLiteral("debug"));
+    const int research_x = nodeXAt(model, QStringLiteral("research"));
+    const int research_y = nodeYAt(model, QStringLiteral("research"));
+
+    QVERIFY(outlineVisibleAt(model, QStringLiteral("debug")));
+    model.toggleCollapsed(QStringLiteral("alpha"));
+
+    QCOMPARE(model.rowCount(), 4);
+    QCOMPARE(nodeXAt(model, QStringLiteral("debug")), debug_x);
+    QCOMPARE(nodeYAt(model, QStringLiteral("debug")), debug_y);
+    QCOMPARE(nodeXAt(model, QStringLiteral("research")), research_x);
+    QCOMPARE(nodeYAt(model, QStringLiteral("research")), research_y);
+    QVERIFY(!outlineVisibleAt(model, QStringLiteral("debug")));
+}
+
+void PromptGraphModelTest::adaptiveLayoutWrapsLongSiblingLists()
+{
+    QVector<PromptNode> nodes;
+    nodes.push_back(makeNode(QStringLiteral("root"), QString(), QStringLiteral("Root"), QString(), QString(), QString(), 0));
+    for (int index = 0; index < 12; ++index) {
+        nodes.push_back(makeNode(QStringLiteral("child-%1").arg(index),
+                                 QStringLiteral("root"),
+                                 QStringLiteral("Child %1").arg(index),
+                                 QString(),
+                                 QString(),
+                                 QString(),
+                                 index));
+    }
+
+    PromptGraphModel model;
+    model.setNodes(nodes);
+
+    QSet<int> child_x_positions;
+    int min_child_y = std::numeric_limits<int>::max();
+    int max_child_y = std::numeric_limits<int>::min();
+    for (int index = 0; index < 12; ++index) {
+        const QString id = QStringLiteral("child-%1").arg(index);
+        child_x_positions.insert(nodeXAt(model, id));
+        min_child_y = std::min(min_child_y, nodeYAt(model, id));
+        max_child_y = std::max(max_child_y, nodeYAt(model, id));
+    }
+
+    QVERIFY(child_x_positions.size() > 1);
+    QVERIFY(max_child_y - min_child_y < 600);
+}
+
+QTEST_MAIN(PromptGraphModelTest)
+#include "test_promptgraphmodel.moc"

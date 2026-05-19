@@ -52,7 +52,20 @@ ApplicationWindow {
     readonly property int fixedInspectorWidth: 340
 
     function openEditorForCurrentPrompt() {
+        if (PromptController.selectedIsLinkedPrompt) {
+            PromptController.openOriginalOfSelectedLink()
+            Qt.callLater(function() { editPromptPopup.openForCurrentPrompt() })
+            return
+        }
         editPromptPopup.openForCurrentPrompt()
+    }
+
+    function openEditorForPrompt(promptId) {
+        if (promptId.length === 0) {
+            return
+        }
+        PromptController.selectPrompt(promptId)
+        root.openEditorForCurrentPrompt()
     }
 
     function requestDeletePrompt(promptId, promptTitle) {
@@ -74,13 +87,13 @@ ApplicationWindow {
     }
 
     function createRootAndEdit() {
-        PromptController.createRootPrompt()
-        Qt.callLater(function() { editPromptPopup.openForCurrentPrompt() })
+        const promptId = PromptController.createRootPrompt()
+        Qt.callLater(function() { root.openEditorForPrompt(promptId) })
     }
 
     function createBranchAndEdit() {
-        PromptController.createBranchFromSelected()
-        Qt.callLater(function() { editPromptPopup.openForCurrentPrompt() })
+        const promptId = PromptController.createBranchFromSelected()
+        Qt.callLater(function() { root.openEditorForPrompt(promptId) })
     }
 
     function openExportDialog(format) {
@@ -116,6 +129,107 @@ ApplicationWindow {
                   ? qsTr("Import Markdown Folder Under Selected Prompt")
                   : qsTr("Import Markdown Folder")
         importMarkdownFolderDialog.open()
+    }
+
+    function openCommandPalette() {
+        if (editPromptPopup.visible) {
+            return
+        }
+        commandPalette.openPalette()
+    }
+
+    function openSettingsDialog() {
+        settingsDialog.open()
+    }
+
+    function openRenamePromptDialog() {
+        if (!PromptController.hasSelection || PromptController.trashMode) {
+            return
+        }
+        renameTitleField.text = PromptController.selectedTitle
+        renamePromptWindow.open()
+    }
+
+    function executePaletteCommand(commandId) {
+        switch (commandId) {
+        case "prompt.createRoot":
+            root.createRootAndEdit()
+            break
+        case "prompt.createChild":
+            root.createBranchAndEdit()
+            break
+        case "prompt.rename":
+            root.openRenamePromptDialog()
+            break
+        case "prompt.move":
+            Qt.callLater(function() { commandPalette.openMovePalette() })
+            break
+        case "prompt.moveToRoot":
+            PromptController.moveSelectedPromptToRoot()
+            break
+        case "prompt.link":
+            Qt.callLater(function() { commandPalette.openLinkPalette() })
+            break
+        case "prompt.copyBranch":
+            Qt.callLater(function() { commandPalette.openCopyBranchPalette() })
+            break
+        case "prompt.copy":
+            PromptController.copySelectedPromptToClipboard()
+            break
+        case "prompt.copyRendered":
+            PromptController.copySelectedPromptWithAncestorsToClipboard()
+            break
+        case "prompt.copyMarkdown":
+            PromptController.copySelectedPromptAsMarkdownToClipboard()
+            break
+        case "prompt.copyPath":
+            PromptController.copySelectedPromptPathToClipboard()
+            break
+        case "export.promptText":
+            root.openExportDialog("text")
+            break
+        case "export.promptMarkdown":
+            root.openExportDialog("markdown")
+            break
+        case "export.subtreeMarkdown":
+            root.openMarkdownSubtreeExportDialog()
+            break
+        case "export.libraryMarkdown":
+            root.openMarkdownLibraryExportDialog()
+            break
+        case "export.database":
+            root.openDatabaseExportDialog()
+            break
+        case "import.markdownMerge":
+            root.openMarkdownImportDialog("merge")
+            break
+        case "import.markdownUnderSelected":
+            root.openMarkdownImportDialog("underSelected")
+            break
+        case "import.database":
+            root.openDatabaseImportDialog()
+            break
+        case "view.settings":
+            root.openSettingsDialog()
+            break
+        case "view.trash":
+            PromptController.showTrash()
+            break
+        case "view.library":
+            PromptController.showLibrary()
+            break
+        default:
+            AppCore.statusMessage = qsTr("Unknown command: %1").arg(commandId)
+            break
+        }
+    }
+
+    Action {
+        id: openCommandPaletteAction
+        text: qsTr("Command Palette…")
+        shortcut: "Ctrl+K"
+        enabled: !editPromptPopup.visible
+        onTriggered: root.openCommandPalette()
     }
 
     Action {
@@ -314,6 +428,18 @@ ApplicationWindow {
         onTriggered: Qt.quit()
     }
 
+    Shortcut {
+        sequence: "Esc"
+        enabled: !editPromptPopup.visible && PromptController.hasSelection
+        onActivated: PromptController.clearSelection()
+    }
+
+    Shortcut {
+        sequence: "Meta+K"
+        enabled: !editPromptPopup.visible
+        onActivated: root.openCommandPalette()
+    }
+
     menuBar: MenuBar {
         Menu {
             title: qsTr("File")
@@ -338,6 +464,8 @@ ApplicationWindow {
 
         Menu {
             title: qsTr("Edit")
+            MenuItem { action: openCommandPaletteAction }
+            MenuSeparator {}
             MenuItem { action: undoAction }
             MenuItem { action: redoAction }
             MenuSeparator {}
@@ -367,6 +495,10 @@ ApplicationWindow {
         Menu {
             title: qsTr("Help")
             MenuItem {
+                text: qsTr("Settings")
+                onTriggered: root.openSettingsDialog()
+            }
+            MenuItem {
                 text: qsTr("About Promout")
                 onTriggered: aboutDialog.open()
             }
@@ -380,6 +512,7 @@ ApplicationWindow {
 
         PromptNavigator {
             id: promptNavigator
+            ownerWindow: root
             Layout.fillHeight: true
             Layout.preferredWidth: root.fixedNavigatorWidth
             Layout.minimumWidth: root.fixedNavigatorWidth
@@ -477,6 +610,17 @@ ApplicationWindow {
                         }
 
                         ToolSeparator {}
+
+                        PromoutToolButton {
+                            id: commandPaletteButton
+                            text: qsTr("Command")
+                            iconName: "command"
+                            iconColor: theme.icon
+                            font.pixelSize: root.toolbarMenuFontSize
+                            radius: root.compactRadius
+                            enabled: !editPromptPopup.visible
+                            onClicked: root.openCommandPalette()
+                        }
 
                         PromoutToolButton {
                             id: promptMenuButton
@@ -673,6 +817,104 @@ ApplicationWindow {
         onActivated: PromptController.redo()
     }
 
+    Window {
+        id: renamePromptWindow
+
+        width: 460
+        height: 178
+        minimumWidth: 380
+        minimumHeight: 160
+        visible: false
+        modality: Qt.ApplicationModal
+        flags: Qt.Dialog
+        transientParent: root
+        color: theme.pane
+        title: qsTr("Rename Prompt")
+
+        function open() {
+            visible = true
+            raise()
+            requestActivate()
+            renameTitleField.forceActiveFocus()
+            renameTitleField.selectAll()
+        }
+
+        function commitRename() {
+            if (renameTitleField.text.trim().length === 0) {
+                return
+            }
+            PromptController.saveSelectedPrompt(renameTitleField.text.trim(),
+                                                PromptController.selectedBody,
+                                                PromptController.selectedDescription,
+                                                PromptController.selectedTags)
+            close()
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            color: theme.pane
+            border.width: 1
+            border.color: theme.border
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 18
+            spacing: 12
+
+            Label {
+                text: qsTr("Rename Prompt")
+                color: theme.text
+                font.pixelSize: 17
+                font.bold: true
+                Layout.fillWidth: true
+            }
+
+            TextField {
+                id: renameTitleField
+                Layout.fillWidth: true
+                selectByMouse: true
+                placeholderText: qsTr("Prompt title")
+                onAccepted: renamePromptWindow.commitRename()
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Item { Layout.fillWidth: true }
+
+                Button {
+                    text: qsTr("Cancel")
+                    onClicked: renamePromptWindow.close()
+                }
+
+                Button {
+                    id: renameSaveButton
+                    text: qsTr("Rename")
+                    highlighted: true
+                    enabled: renameTitleField.text.trim().length > 0
+                    onClicked: renamePromptWindow.commitRename()
+                }
+            }
+        }
+    }
+
+    CommandPalette {
+        id: commandPalette
+        onCommandTriggered: function(commandId) { root.executePaletteCommand(commandId) }
+        onPromptJumpRequested: function(promptId) { PromptController.selectPrompt(promptId) }
+        onMovePromptRequested: function(promptId) {
+            if (promptId.length === 0) {
+                PromptController.moveSelectedPromptToRoot()
+            } else {
+                PromptController.moveSelectedPromptUnder(promptId)
+            }
+        }
+        onLinkPromptRequested: function(promptId) { PromptController.linkSelectedPromptBranchUnder(promptId) }
+        onCopyBranchRequested: function(promptId) { PromptController.copySelectedPromptBranchUnder(promptId) }
+    }
+
     CustomCopyDialog {
         id: customCopyDialog
         ownerWindow: root
@@ -779,6 +1021,19 @@ ApplicationWindow {
         acceptText: qsTr("Delete Permanently")
         rejectText: qsTr("Cancel")
         onAccepted: PromptController.permanentlyDeletePrompt(root.pendingPermanentDeletePromptId)
+    }
+
+    PromoutMessageWindow {
+        id: settingsDialog
+        ownerWindow: root
+        title: qsTr("Settings")
+        messageText: qsTr("Promout is local-first and stores its active SQLite library at:\n%1\n\nCommand palette:\n- Ctrl+K / Cmd+K opens commands and prompt jump search.\n- Type a prompt title, tag, or path to jump directly.\n\nCurrent schema: v%2\nPrompt count: %3\nTrash count: %4")
+                     .arg(PromptController.databasePath)
+                     .arg(PromptController.databaseSchemaVersion)
+                     .arg(PromptController.promptCount)
+                     .arg(PromptController.trashCount)
+        showRejectButton: false
+        acceptText: qsTr("OK")
     }
 
     PromoutMessageWindow {

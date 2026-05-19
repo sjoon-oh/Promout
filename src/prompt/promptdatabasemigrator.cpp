@@ -4,9 +4,17 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QPair>
 #include <QSqlError>
+#include <QSet>
 #include <QSqlQuery>
+#include <QStringList>
+#include <QVector>
+#include <QUuid>
 #include <QVariant>
+
+#include <algorithm>
+#include <optional>
 
 namespace
 {
@@ -61,6 +69,143 @@ bool columnExists(const QSqlDatabase &database,
         }
     }
     return false;
+}
+
+
+QString normalizeTagName(QString tag)
+{
+    tag = tag.trimmed();
+    while (tag.startsWith(QLatin1Char('#'))) {
+        tag.remove(0, 1);
+        tag = tag.trimmed();
+    }
+    return tag.simplified();
+}
+
+QString nonNullSqlText(QString value)
+{
+    if (value.isNull()) {
+        return QStringLiteral("");
+    }
+    return value;
+}
+
+QString tagCsvForStorage(const QStringList &tag_names)
+{
+    return nonNullSqlText(tag_names.join(QLatin1Char(',')));
+}
+
+QStringList normalizedTagsFromCsv(const QString &tags)
+{
+    QStringList normalized;
+    QSet<QString> seen;
+    for (QString tag : tags.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        tag = normalizeTagName(tag);
+        const QString key = tag.toCaseFolded();
+        if (tag.isEmpty() || seen.contains(key)) {
+            continue;
+        }
+        seen.insert(key);
+        normalized.push_back(tag);
+    }
+    std::sort(normalized.begin(), normalized.end(), [](const QString &left, const QString &right) {
+        const int folded_compare = QString::localeAwareCompare(left.toCaseFolded(), right.toCaseFolded());
+        if (folded_compare != 0) {
+            return folded_compare < 0;
+        }
+        return QString::localeAwareCompare(left, right) < 0;
+    });
+    return normalized;
+}
+
+std::optional<QString> ensureTag(const QSqlDatabase &database, const QString &name, QString *error_message = nullptr)
+{
+    const QString normalized_name = normalizeTagName(name);
+    const QString normalized_key = normalized_name.toCaseFolded();
+    if (normalized_name.isEmpty()) {
+        setError(error_message, QStringLiteral("Tag name is empty."));
+        return std::nullopt;
+    }
+
+    QSqlQuery select_query(database);
+    select_query.prepare(QStringLiteral("SELECT id FROM tags WHERE normalized_name = :normalized_name"));
+    select_query.bindValue(QStringLiteral(":normalized_name"), normalized_key);
+    if (!select_query.exec()) {
+        setError(error_message, select_query.lastError().text());
+        return std::nullopt;
+    }
+    if (select_query.next()) {
+        return select_query.value(0).toString();
+    }
+
+    QSqlQuery insert_query(database);
+    insert_query.prepare(QStringLiteral("INSERT INTO tags(id, name, normalized_name, created_at, updated_at) "
+                                        "VALUES(:id, :name, :normalized_name, :created_at, :updated_at)"));
+    const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QString timestamp = nowUtcIso();
+    insert_query.bindValue(QStringLiteral(":id"), id);
+    insert_query.bindValue(QStringLiteral(":name"), normalized_name);
+    insert_query.bindValue(QStringLiteral(":normalized_name"), normalized_key);
+    insert_query.bindValue(QStringLiteral(":created_at"), timestamp);
+    insert_query.bindValue(QStringLiteral(":updated_at"), timestamp);
+    if (!insert_query.exec()) {
+        setError(error_message, insert_query.lastError().text());
+        return std::nullopt;
+    }
+    return id;
+}
+
+bool migratePromptTags(const QSqlDatabase &database, const QString &prompt_id, const QString &legacy_tags, QString *error_message = nullptr)
+{
+    QSqlQuery delete_query(database);
+    delete_query.prepare(QStringLiteral("DELETE FROM prompt_tags WHERE prompt_id = :prompt_id"));
+    delete_query.bindValue(QStringLiteral(":prompt_id"), prompt_id);
+    if (!delete_query.exec()) {
+        setError(error_message, delete_query.lastError().text());
+        return false;
+    }
+
+    const QStringList tag_names = normalizedTagsFromCsv(legacy_tags);
+    for (const QString &tag_name : tag_names) {
+        const auto tag_id = ensureTag(database, tag_name, error_message);
+        if (!tag_id.has_value()) {
+            return false;
+        }
+
+        QSqlQuery link_query(database);
+        link_query.prepare(QStringLiteral("INSERT OR IGNORE INTO prompt_tags(prompt_id, tag_id) VALUES(:prompt_id, :tag_id)"));
+        link_query.bindValue(QStringLiteral(":prompt_id"), prompt_id);
+        link_query.bindValue(QStringLiteral(":tag_id"), *tag_id);
+        if (!link_query.exec()) {
+            setError(error_message, link_query.lastError().text());
+            return false;
+        }
+    }
+
+    QSqlQuery cache_query(database);
+    cache_query.prepare(QStringLiteral("UPDATE prompt_nodes SET tags = :tags WHERE id = :id"));
+    cache_query.bindValue(QStringLiteral(":tags"), tagCsvForStorage(tag_names));
+    cache_query.bindValue(QStringLiteral(":id"), prompt_id);
+    if (!cache_query.exec()) {
+        setError(error_message, cache_query.lastError().text());
+        return false;
+    }
+    return true;
+}
+
+bool sqliteFts5Available(const QSqlDatabase &database)
+{
+    QSqlQuery cleanup_query(database);
+    cleanup_query.exec(QStringLiteral("DROP TABLE IF EXISTS temp.promout_fts5_probe"));
+
+    QSqlQuery create_query(database);
+    if (!create_query.exec(QStringLiteral("CREATE VIRTUAL TABLE temp.promout_fts5_probe USING fts5(value)"))) {
+        return false;
+    }
+
+    QSqlQuery drop_query(database);
+    drop_query.exec(QStringLiteral("DROP TABLE IF EXISTS temp.promout_fts5_probe"));
+    return true;
 }
 
 bool ensureColumn(const QSqlDatabase &database,
@@ -300,6 +445,123 @@ bool applyMigration005(const QSqlDatabase &database, QString *error_message)
         && setMetadataValue(database, QStringLiteral("schema_notes"), QStringLiteral("v5: prompt revision history"), error_message);
 }
 
+
+bool applyMigration006(const QSqlDatabase &database, QString *error_message)
+{
+    if (!sqliteFts5Available(database)) {
+        return setMetadataValue(database, QStringLiteral("fts5_available"), QStringLiteral("false"), error_message)
+            && setMetadataValue(database, QStringLiteral("schema_notes"), QStringLiteral("v6: FTS5 full-text search unavailable; SQL fallback enabled"), error_message);
+    }
+
+    return executeSql(database,
+                      QStringLiteral("CREATE VIRTUAL TABLE IF NOT EXISTS prompt_nodes_fts "
+                                     "USING fts5(prompt_id UNINDEXED, title, body, description, tags, tokenize='unicode61')"),
+                      error_message)
+        && executeSql(database, QStringLiteral("DROP TRIGGER IF EXISTS prompt_nodes_fts_ai"), error_message)
+        && executeSql(database, QStringLiteral("DROP TRIGGER IF EXISTS prompt_nodes_fts_au"), error_message)
+        && executeSql(database, QStringLiteral("DROP TRIGGER IF EXISTS prompt_nodes_fts_ad"), error_message)
+        && executeSql(database,
+                      QStringLiteral("CREATE TRIGGER prompt_nodes_fts_ai AFTER INSERT ON prompt_nodes "
+                                     "WHEN new.deleted_at IS NULL BEGIN "
+                                     "INSERT INTO prompt_nodes_fts(prompt_id, title, body, description, tags) "
+                                     "VALUES (new.id, new.title, new.body, new.description, new.tags); "
+                                     "END"),
+                      error_message)
+        && executeSql(database,
+                      QStringLiteral("CREATE TRIGGER prompt_nodes_fts_au AFTER UPDATE OF title, body, description, tags, deleted_at ON prompt_nodes "
+                                     "BEGIN "
+                                     "DELETE FROM prompt_nodes_fts WHERE prompt_id = old.id; "
+                                     "INSERT INTO prompt_nodes_fts(prompt_id, title, body, description, tags) "
+                                     "SELECT new.id, new.title, new.body, new.description, new.tags WHERE new.deleted_at IS NULL; "
+                                     "END"),
+                      error_message)
+        && executeSql(database,
+                      QStringLiteral("CREATE TRIGGER prompt_nodes_fts_ad AFTER DELETE ON prompt_nodes "
+                                     "BEGIN "
+                                     "DELETE FROM prompt_nodes_fts WHERE prompt_id = old.id; "
+                                     "END"),
+                      error_message)
+        && executeSql(database, QStringLiteral("DELETE FROM prompt_nodes_fts"), error_message)
+        && executeSql(database,
+                      QStringLiteral("INSERT INTO prompt_nodes_fts(prompt_id, title, body, description, tags) "
+                                     "SELECT id, title, body, description, tags FROM prompt_nodes WHERE deleted_at IS NULL"),
+                      error_message)
+        && setMetadataValue(database, QStringLiteral("fts5_available"), QStringLiteral("true"), error_message)
+        && setMetadataValue(database, QStringLiteral("schema_notes"), QStringLiteral("v6: SQLite FTS5 prompt search index"), error_message);
+}
+
+bool applyMigration007(const QSqlDatabase &database, QString *error_message)
+{
+    if (!executeSql(database,
+                    QStringLiteral("CREATE TABLE IF NOT EXISTS tags ("
+                                   "id TEXT PRIMARY KEY, "
+                                   "name TEXT NOT NULL, "
+                                   "normalized_name TEXT NOT NULL UNIQUE, "
+                                   "created_at TEXT NOT NULL, "
+                                   "updated_at TEXT NOT NULL)"),
+                    error_message)
+        || !executeSql(database,
+                      QStringLiteral("CREATE TABLE IF NOT EXISTS prompt_tags ("
+                                     "prompt_id TEXT NOT NULL REFERENCES prompt_nodes(id) ON DELETE CASCADE, "
+                                     "tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE, "
+                                     "PRIMARY KEY(prompt_id, tag_id))"),
+                      error_message)
+        || !executeSql(database,
+                      QStringLiteral("CREATE INDEX IF NOT EXISTS idx_tags_normalized_name "
+                                     "ON tags(normalized_name)"),
+                      error_message)
+        || !executeSql(database,
+                      QStringLiteral("CREATE INDEX IF NOT EXISTS idx_prompt_tags_tag_prompt "
+                                     "ON prompt_tags(tag_id, prompt_id)"),
+                      error_message)
+        || !executeSql(database,
+                      QStringLiteral("CREATE INDEX IF NOT EXISTS idx_prompt_tags_prompt_tag "
+                                     "ON prompt_tags(prompt_id, tag_id)"),
+                      error_message)) {
+        return false;
+    }
+
+    QSqlQuery node_query(database);
+    node_query.setForwardOnly(true);
+    if (!node_query.exec(QStringLiteral("SELECT id, tags FROM prompt_nodes ORDER BY id"))) {
+        setError(error_message, node_query.lastError().text());
+        return false;
+    }
+
+    QVector<QPair<QString, QString>> prompts;
+    while (node_query.next()) {
+        prompts.push_back({node_query.value(0).toString(), node_query.value(1).toString()});
+    }
+    node_query.finish();
+
+    for (const auto &prompt : prompts) {
+        if (!migratePromptTags(database, prompt.first, prompt.second, error_message)) {
+            return false;
+        }
+    }
+
+    return setMetadataValue(database, QStringLiteral("schema_notes"), QStringLiteral("v7: normalized prompt tags with legacy tag cache"), error_message);
+}
+
+
+bool applyMigration008(const QSqlDatabase &database, QString *error_message)
+{
+    return executeSql(database,
+                      QStringLiteral("CREATE TABLE IF NOT EXISTS prompt_links ("
+                                     "alias_prompt_id TEXT PRIMARY KEY REFERENCES prompt_nodes(id) ON DELETE CASCADE, "
+                                     "target_prompt_id TEXT NOT NULL REFERENCES prompt_nodes(id) ON DELETE RESTRICT, "
+                                     "created_at TEXT NOT NULL, "
+                                     "updated_at TEXT NOT NULL, "
+                                     "CHECK(alias_prompt_id <> target_prompt_id))"),
+                      error_message)
+        && executeSql(database,
+                      QStringLiteral("CREATE INDEX IF NOT EXISTS idx_prompt_links_target "
+                                     "ON prompt_links(target_prompt_id)"),
+                      error_message)
+        && setMetadataValue(database, QStringLiteral("schema_notes"), QStringLiteral("v8: true prompt alias/reference links"), error_message);
+}
+
+
 bool applyMigration(const QSqlDatabase &database, int version, QString *name, QString *error_message)
 {
     switch (version) {
@@ -318,6 +580,15 @@ bool applyMigration(const QSqlDatabase &database, int version, QString *name, QS
     case 5:
         *name = QStringLiteral("add prompt revision history");
         return applyMigration005(database, error_message);
+    case 6:
+        *name = QStringLiteral("add optional SQLite FTS5 prompt search index");
+        return applyMigration006(database, error_message);
+    case 7:
+        *name = QStringLiteral("add normalized prompt tag tables");
+        return applyMigration007(database, error_message);
+    case 8:
+        *name = QStringLiteral("add true prompt reference links");
+        return applyMigration008(database, error_message);
     default:
         setError(error_message, QStringLiteral("Unknown Promout database migration version: %1").arg(version));
         return false;

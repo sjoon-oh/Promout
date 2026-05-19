@@ -19,10 +19,14 @@ Pane {
     required property bool matchesSearch
     required property int childCount
     required property bool isCollapsed
+    required property bool isLinked
+    required property string linkTargetTitle
+    required property bool linkBroken
 
     property real dragStartX: 0
     property real dragStartY: 0
     property bool dragged: false
+    readonly property bool animatePosition: !pointerArea.pressed
 
     signal clicked(string promptId)
     signal doubleClicked(string promptId)
@@ -38,6 +42,35 @@ Pane {
     height: 64
     padding: 8
     hoverEnabled: true
+    opacity: 0
+    scale: 0.82
+    transformOrigin: Item.Center
+
+    Behavior on x {
+        enabled: root.animatePosition
+        NumberAnimation { duration: 360; easing.type: Easing.OutBack; easing.overshoot: 1.35 }
+    }
+
+    Behavior on y {
+        enabled: root.animatePosition
+        NumberAnimation { duration: 360; easing.type: Easing.OutBack; easing.overshoot: 1.35 }
+    }
+
+    Behavior on opacity {
+        NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+    }
+
+    SequentialAnimation {
+        id: appearAnimation
+        alwaysRunToEnd: true
+        ParallelAnimation {
+            NumberAnimation { target: root; property: "opacity"; to: 1.0; duration: 110; easing.type: Easing.OutCubic }
+            NumberAnimation { target: root; property: "scale"; to: 1.08; duration: 170; easing.type: Easing.OutBack; easing.overshoot: 1.7 }
+        }
+        NumberAnimation { target: root; property: "scale"; to: 1.0; duration: 130; easing.type: Easing.OutCubic }
+    }
+
+    Component.onCompleted: appearAnimation.start()
 
     background: Rectangle {
         radius: 12
@@ -54,6 +87,10 @@ Pane {
                       : root.matchesSearch
                         ? theme.accent
                         : theme.border
+
+        Behavior on color {
+            ColorAnimation { duration: 140; easing.type: Easing.OutCubic }
+        }
     }
 
     MouseArea {
@@ -121,13 +158,33 @@ Pane {
                 root.editCurrentRequested()
             }
         }
+        MenuItem {
+            text: qsTr("Open Original")
+            visible: root.isLinked && !PromptController.trashMode
+            enabled: !root.linkBroken
+            onTriggered: {
+                PromptController.selectPrompt(root.nodeId)
+                PromptController.openOriginalOfSelectedLink()
+            }
+        }
+        MenuItem {
+            text: qsTr("Unlink Reference")
+            visible: root.isLinked && !PromptController.trashMode
+            enabled: !root.linkBroken
+            onTriggered: {
+                PromptController.selectPrompt(root.nodeId)
+                PromptController.unlinkSelectedPrompt()
+            }
+        }
         MenuSeparator {}
         MenuItem {
             text: qsTr("New Branch Here")
             visible: !PromptController.trashMode
             onTriggered: {
-                PromptController.createBranchFromPrompt(root.nodeId)
-                root.editCurrentRequested()
+                const promptId = PromptController.createBranchFromPrompt(root.nodeId)
+                if (promptId.length > 0) {
+                    root.editCurrentRequested()
+                }
             }
         }
         MenuItem {
@@ -175,10 +232,16 @@ Pane {
             onTriggered: PromptController.moveSelectedPromptUnder(root.nodeId)
         }
         MenuItem {
-            text: qsTr("Copy Branch Here")
+            text: qsTr("Link Selected Prompt Here")
             visible: !PromptController.trashMode
             enabled: PromptController.hasSelection && PromptController.selectedPromptId !== root.nodeId
             onTriggered: PromptController.linkSelectedPromptBranchUnder(root.nodeId)
+        }
+        MenuItem {
+            text: qsTr("Copy Branch Here")
+            visible: !PromptController.trashMode
+            enabled: PromptController.hasSelection && PromptController.selectedPromptId !== root.nodeId
+            onTriggered: PromptController.copySelectedPromptBranchUnder(root.nodeId)
         }
     }
 
@@ -193,7 +256,7 @@ Pane {
             PromoutIcon {
                 Layout.preferredWidth: 13
                 Layout.preferredHeight: 13
-                name: "prompt"
+                name: root.isLinked ? "link" : "prompt"
                 color: root.isSelected ? theme.selectionText : theme.icon
                 strokeWidth: 1.6
             }
@@ -207,10 +270,23 @@ Pane {
                 maximumLineCount: 1
                 Layout.fillWidth: true
             }
+
+            Label {
+                visible: root.isLinked
+                text: root.linkBroken ? qsTr("BROKEN") : qsTr("REF")
+                color: root.isSelected ? theme.selectionText : theme.accent
+                font.pixelSize: 9
+                font.bold: true
+                Layout.preferredWidth: implicitWidth
+            }
         }
 
         Label {
-            text: root.tagsDisplay.length > 0 ? root.tagsDisplay : qsTr("No tags")
+            text: root.linkBroken
+                  ? qsTr("Broken reference")
+                  : root.isLinked
+                    ? qsTr("Reference to %1").arg(root.linkTargetTitle.length > 0 ? root.linkTargetTitle : qsTr("original"))
+                    : (root.tagsDisplay.length > 0 ? root.tagsDisplay : qsTr("No tags"))
             color: root.isSelected ? theme.selectionText : theme.mutedText
             elide: Text.ElideRight
             maximumLineCount: 1

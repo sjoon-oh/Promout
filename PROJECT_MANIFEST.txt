@@ -28,6 +28,8 @@ src/core/appcore.cpp
 src/core/appcore.h
 src/main.cpp
 src/promout.rc
+src/prompt/promptcommandregistry.cpp
+src/prompt/promptcommandregistry.h
 src/prompt/promptcontroller.cpp
 src/prompt/promptcontroller.h
 src/prompt/promptdatabasemigrator.cpp
@@ -43,6 +45,7 @@ src/prompt/promptrevision.h
 src/prompt/prompttreemodel.cpp
 src/prompt/prompttreemodel.h
 src/qml/Main.qml
+src/qml/components/CommandPalette.qml
 src/qml/components/CustomCopyDialog.qml
 src/qml/components/PromoutIcon.qml
 src/qml/components/PromoutMessageWindow.qml
@@ -60,4 +63,6 @@ src/storage/databasemanager.cpp
 src/storage/databasemanager.h
 tests/CMakeLists.txt
 tests/test_appcore.cpp
+tests/test_promptcommandregistry.cpp
+tests/test_promptgraphmodel.cpp
 tests/test_promptrepository.cpp

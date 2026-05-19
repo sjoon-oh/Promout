@@ -6,7 +6,7 @@
 class PromptDatabaseMigrator final
 {
 public:
-    static constexpr int kTargetSchemaVersion = 5;
+    static constexpr int kTargetSchemaVersion = 8;
 
     struct MigrationResult
     {

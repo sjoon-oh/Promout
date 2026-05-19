@@ -7,6 +7,8 @@ set(PROMOUT_APP_ID com.promout.app)
 add_library(${PROMOUT_CORE_TARGET} STATIC
     core/appcore.cpp
     core/appcore.h
+    prompt/promptcommandregistry.cpp
+    prompt/promptcommandregistry.h
     prompt/promptcontroller.cpp
     prompt/promptcontroller.h
     prompt/promptdatabasemigrator.cpp
@@ -84,6 +86,7 @@ qt_add_qml_module(${PROMOUT_TARGET}
     VERSION 1.0
     QML_FILES
         qml/Main.qml
+        qml/components/CommandPalette.qml
         qml/components/CustomCopyDialog.qml
         qml/components/PromptEditor.qml
         qml/components/PromptEditPopup.qml

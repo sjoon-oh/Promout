@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(Promout
-    VERSION 0.8.7
+    VERSION 0.9.6
     DESCRIPTION "Promout Qt/QML desktop application"
     LANGUAGES CXX
 )
