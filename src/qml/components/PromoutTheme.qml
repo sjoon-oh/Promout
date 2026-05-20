@@ -17,32 +17,35 @@ Item {
 
     readonly property bool dark: luminance(systemPalette.window) < 0.48
 
-    // Promout palette derived from the supplied neutral, blue-gray, and blue ramps.
-    // Components use semantic roles instead of raw colors so light/dark and
-    // high-contrast cases remain readable.
-    readonly property color windowColor: dark ? "#151b20" : "#eef3f7"
-    readonly property color pane: dark ? "#1c232a" : "#f7fafc"
-    readonly property color card: dark ? "#222425" : "#ffffff"
-    readonly property color cardAlt: dark ? "#2a3641" : "#edf3f7"
-    readonly property color field: dark ? "#1c242b" : "#ffffff"
+    // Electric nightlife baseline:
+    // #060607 #1b1c22 #2d2f3a #ff2e88 #2ef2ff
+    // Keep stronger surface separation so windows/panels are clearly distinct.
+    readonly property color windowColor: dark ? "#060607" : "#f2f4f8"
+    readonly property color pane: dark ? "#1b1c22" : "#e8ebf2"
+    readonly property color card: dark ? "#2d2f3a" : "#ffffff"
+    readonly property color cardAlt: dark ? "#1b1c22" : "#dde3ef"
+    readonly property color field: dark ? "#14151a" : "#ffffff"
 
-    readonly property color text: dark ? "#c2c5c6" : "#222425"
-    readonly property color mutedText: dark ? "#afb3b5" : "#555a5c"
-    readonly property color subtleText: dark ? "#8a9093" : "#666c6f"
+    readonly property color text: dark ? "#f3f6ff" : "#10111a"
+    readonly property color mutedText: dark ? "#a6adbf" : "#555f78"
+    readonly property color subtleText: dark ? "#7e879d" : "#6b7692"
 
-    readonly property color border: dark ? "#465a6c" : "#b8c4cf"
-    readonly property color borderSubtle: dark ? "#384856" : "#d3dde6"
+    readonly property color border: dark ? "#3a3e4d" : "#b8c3d8"
+    readonly property color borderSubtle: dark ? "#2d2f3a" : "#d3dbeb"
 
-    readonly property color accent: dark ? "#60ade0" : "#2279b3"
-    readonly property color accentHover: dark ? "#7ebde6" : "#1c6595"
-    readonly property color accentText: dark ? "#0b283b" : "#ffffff"
+    readonly property color accent: dark ? "#2ef2ff" : "#0aa2c2"
+    readonly property color accentHover: dark ? "#ff2e88" : "#d81b73"
+    readonly property color accentText: dark ? "#060607" : "#ffffff"
 
-    readonly property color selection: dark ? "#165177" : "#2279b3"
+    readonly property color selection: dark ? "#ff2e88" : "#d81b73"
     readonly property color selectionText: "#ffffff"
-    readonly property color hover: dark ? "#2a3641" : "#e4eef7"
-    readonly property color searchMatch: dark ? "#2b4163" : "#d7e9f6"
-    readonly property color edge: dark ? "#546c82" : "#8ca1b4"
+    readonly property color hover: dark ? "#2d2f3a" : "#e3e9f5"
+    readonly property color searchMatch: dark ? "#3a2b3a" : "#f3d9e8"
+    readonly property color edge: dark ? "#2ef2ff" : "#0aa2c2"
 
-    readonly property color icon: dark ? "#c2c5c6" : "#1c6595"
-    readonly property color iconMuted: dark ? "#afb3b5" : "#546c82"
+    readonly property color success: dark ? "#2ef2ff" : "#0a9fb7"
+    readonly property color warning: dark ? "#ff2e88" : "#cf276f"
+
+    readonly property color icon: dark ? "#f3f6ff" : "#1b1c22"
+    readonly property color iconMuted: dark ? "#a6adbf" : "#5b6680"
 }

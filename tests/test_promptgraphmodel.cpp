@@ -113,6 +113,7 @@ private Q_SLOTS:
     void clearSelectionLeavesNoSelectedNode();
     void collapseKeepsOverviewLayoutStable();
     void adaptiveLayoutWrapsLongSiblingLists();
+    void adaptiveLayoutPrioritizesLargerRootSubtrees();
 };
 
 void PromptGraphModelTest::filtersMatchesAcrossTitleBodyDescriptionAndTags()
@@ -343,6 +344,32 @@ void PromptGraphModelTest::adaptiveLayoutWrapsLongSiblingLists()
 
     QVERIFY(child_x_positions.size() > 1);
     QVERIFY(max_child_y - min_child_y < 600);
+}
+
+void PromptGraphModelTest::adaptiveLayoutPrioritizesLargerRootSubtrees()
+{
+    QVector<PromptNode> nodes;
+    nodes.push_back(makeNode(QStringLiteral("small-root"), QString(), QStringLiteral("Small Root"), QString(), QString(), QString(), 0));
+    nodes.push_back(makeNode(QStringLiteral("small-child"), QStringLiteral("small-root"), QStringLiteral("Small Child"), QString(), QString(), QString(), 0));
+
+    nodes.push_back(makeNode(QStringLiteral("large-root"), QString(), QStringLiteral("Large Root"), QString(), QString(), QString(), 1));
+    for (int index = 0; index < 10; ++index) {
+        nodes.push_back(makeNode(QStringLiteral("large-child-%1").arg(index),
+                                 QStringLiteral("large-root"),
+                                 QStringLiteral("Large Child %1").arg(index),
+                                 QString(),
+                                 QString(),
+                                 QString(),
+                                 index));
+    }
+
+    PromptGraphModel model;
+    model.setNodes(nodes);
+
+    const int large_root_x = nodeXAt(model, QStringLiteral("large-root"));
+    const int small_root_x = nodeXAt(model, QStringLiteral("small-root"));
+
+    QVERIFY(large_root_x <= small_root_x);
 }
 
 QTEST_MAIN(PromptGraphModelTest)

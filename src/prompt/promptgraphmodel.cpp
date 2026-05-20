@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <utility>
 
 namespace
@@ -127,6 +128,20 @@ struct LayoutBranchGroup
     int height_slots = 1;
     int min_slot = 0;
     int max_slot = 0;
+};
+
+struct RootLayoutEntry
+{
+    PromptNode node;
+    LayoutMetrics metrics;
+    int area = 1;
+};
+
+struct RootLayoutRow
+{
+    QVector<RootLayoutEntry> roots;
+    int used_width_units = 0;
+    int height_slots = 1;
 };
 
 int ceilDivide(int numerator, int denominator)
@@ -352,58 +367,127 @@ QHash<QString, QPoint> autoLayoutPositions(const QVector<PromptNode> &nodes,
     if (roots.isEmpty()) {
         roots = nodes;
     }
+    QSet<QString> seen_root_ids;
+    QVector<PromptNode> unique_roots;
+    unique_roots.reserve(roots.size());
+    for (const PromptNode &root : roots) {
+        if (seen_root_ids.contains(root.id)) {
+            continue;
+        }
+        seen_root_ids.insert(root.id);
+        unique_roots.push_back(root);
+    }
+    roots = unique_roots;
 
     QHash<QString, LayoutMetrics> metrics_cache;
     int total_area = 0;
     int max_width_units = 1;
+    QVector<RootLayoutEntry> root_entries;
+    root_entries.reserve(roots.size());
     for (const PromptNode &root : roots) {
         QSet<QString> visiting;
         const LayoutMetrics metrics = metricsForNode(root, children_by_parent, metrics_cache, visiting);
-        total_area += metrics.width_units * metrics.height_slots;
+        const int area = metrics.width_units * metrics.height_slots;
+        total_area += area;
         max_width_units = std::max(max_width_units, metrics.width_units);
+        root_entries.push_back(RootLayoutEntry{root, metrics, area});
     }
+
+    std::sort(root_entries.begin(), root_entries.end(), [](const RootLayoutEntry &left, const RootLayoutEntry &right) {
+        if (left.area != right.area) {
+            return left.area > right.area;
+        }
+        if (left.metrics.width_units != right.metrics.width_units) {
+            return left.metrics.width_units > right.metrics.width_units;
+        }
+        if (left.metrics.height_slots != right.metrics.height_slots) {
+            return left.metrics.height_slots > right.metrics.height_slots;
+        }
+        if (left.node.sort_order != right.node.sort_order) {
+            return left.node.sort_order < right.node.sort_order;
+        }
+        return left.node.id < right.node.id;
+    });
 
     const int target_width_units = std::max(max_width_units,
                                             std::max(7,
                                                      static_cast<int>(std::ceil(std::sqrt(static_cast<double>(std::max(1, total_area)) * 2.0)))));
 
-    int cursor_x_units = 0;
+    QVector<RootLayoutRow> rows;
+    for (const RootLayoutEntry &entry : root_entries) {
+        const int node_width_units = entry.metrics.width_units;
+        int best_row = -1;
+        int best_leftover = std::numeric_limits<int>::max();
+        int best_height_growth = std::numeric_limits<int>::max();
+
+        for (int row_index = 0; row_index < rows.size(); ++row_index) {
+            const RootLayoutRow &row = rows.at(row_index);
+            const int gap = row.roots.isEmpty() ? 0 : 1;
+            const int required_width = row.used_width_units + gap + node_width_units;
+            if (required_width > target_width_units) {
+                continue;
+            }
+
+            const int leftover = target_width_units - required_width;
+            const int height_growth = std::max(0, entry.metrics.height_slots - row.height_slots);
+            if (leftover < best_leftover || (leftover == best_leftover && height_growth < best_height_growth)) {
+                best_row = row_index;
+                best_leftover = leftover;
+                best_height_growth = height_growth;
+            }
+        }
+
+        if (best_row < 0) {
+            RootLayoutRow new_row;
+            new_row.roots.push_back(entry);
+            new_row.used_width_units = node_width_units;
+            new_row.height_slots = std::max(1, entry.metrics.height_slots);
+            rows.push_back(new_row);
+            continue;
+        }
+
+        RootLayoutRow &row = rows[best_row];
+        row.used_width_units += (row.roots.isEmpty() ? 0 : 1) + node_width_units;
+        row.height_slots = std::max(row.height_slots, entry.metrics.height_slots);
+        row.roots.push_back(entry);
+    }
+
     int cursor_y_slots = 0;
-    int row_height_slots = 0;
     QSet<QString> layout_visiting;
 
-    auto place_root = [&](const PromptNode &root) {
-        QSet<QString> visiting;
-        const LayoutMetrics metrics = metricsForNode(root, children_by_parent, metrics_cache, visiting);
-        if (cursor_x_units > 0 && cursor_x_units + metrics.width_units > target_width_units) {
-            cursor_x_units = 0;
-            cursor_y_slots += row_height_slots + 3;
-            row_height_slots = 0;
+    for (const RootLayoutRow &row : rows) {
+        int cursor_x_units = 0;
+        for (const RootLayoutEntry &entry : row.roots) {
+            if (positions.contains(entry.node.id)) {
+                continue;
+            }
+            layoutNode(entry.node,
+                       kLeftMargin + cursor_x_units * kHorizontalSpacing,
+                       kTopMargin + (cursor_y_slots - entry.metrics.min_slot) * kVerticalSpacing,
+                       children_by_parent,
+                       metrics_cache,
+                       layout_visiting,
+                       positions);
+            cursor_x_units += entry.metrics.width_units + 1;
         }
-
-        layoutNode(root,
-                   kLeftMargin + cursor_x_units * kHorizontalSpacing,
-                   kTopMargin + (cursor_y_slots - metrics.min_slot) * kVerticalSpacing,
-                   children_by_parent,
-                   metrics_cache,
-                   layout_visiting,
-                   positions);
-
-        cursor_x_units += metrics.width_units + 1;
-        row_height_slots = std::max(row_height_slots, metrics.height_slots);
-    };
-
-    for (const PromptNode &root : roots) {
-        if (!positions.contains(root.id)) {
-            place_root(root);
-        }
+        cursor_y_slots += row.height_slots + 3;
     }
 
     // Defensive fallback for cyclic or otherwise malformed legacy data: keep
     // every node on the canvas instead of losing it from the overview.
+    int fallback_x_units = 0;
     for (const PromptNode &node : nodes) {
         if (!positions.contains(node.id)) {
-            place_root(node);
+            QSet<QString> visiting;
+            const LayoutMetrics metrics = metricsForNode(node, children_by_parent, metrics_cache, visiting);
+            layoutNode(node,
+                       kLeftMargin + fallback_x_units * kHorizontalSpacing,
+                       kTopMargin + (cursor_y_slots - metrics.min_slot) * kVerticalSpacing,
+                       children_by_parent,
+                       metrics_cache,
+                       layout_visiting,
+                       positions);
+            fallback_x_units += metrics.width_units + 1;
         }
     }
 

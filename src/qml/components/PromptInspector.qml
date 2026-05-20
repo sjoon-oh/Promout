@@ -276,7 +276,7 @@ Pane {
     component StatRow: RowLayout {
         property string labelText: ""
         property string valueText: "—"
-        property color labelColor: "#808080"
+        property color labelColor: theme.mutedText
 
         Layout.fillWidth: true
         Layout.preferredWidth: 0
@@ -876,9 +876,9 @@ Pane {
                                         Layout.fillHeight: true
                                         radius: 4
                                         color: {
-                                            if (modelData.leftType === "added") return "#1f5132"
-                                            if (modelData.leftType === "deleted") return "#6a2b2b"
-                                            if (modelData.leftType === "modified") return "#5a4b1c"
+                                            if (modelData.leftType === "added") return Qt.rgba(theme.success.r, theme.success.g, theme.success.b, theme.dark ? 0.34 : 0.22)
+                                            if (modelData.leftType === "deleted") return Qt.rgba(theme.warning.r, theme.warning.g, theme.warning.b, theme.dark ? 0.32 : 0.20)
+                                            if (modelData.leftType === "modified") return Qt.rgba(theme.accentHover.r, theme.accentHover.g, theme.accentHover.b, theme.dark ? 0.30 : 0.20)
                                             if (modelData.leftType === "info") return theme.hover
                                             return "transparent"
                                         }
@@ -901,9 +901,9 @@ Pane {
                                         Layout.fillHeight: true
                                         radius: 4
                                         color: {
-                                            if (modelData.rightType === "added") return "#1f5132"
-                                            if (modelData.rightType === "deleted") return "#6a2b2b"
-                                            if (modelData.rightType === "modified") return "#5a4b1c"
+                                            if (modelData.rightType === "added") return Qt.rgba(theme.success.r, theme.success.g, theme.success.b, theme.dark ? 0.34 : 0.22)
+                                            if (modelData.rightType === "deleted") return Qt.rgba(theme.warning.r, theme.warning.g, theme.warning.b, theme.dark ? 0.32 : 0.20)
+                                            if (modelData.rightType === "modified") return Qt.rgba(theme.accentHover.r, theme.accentHover.g, theme.accentHover.b, theme.dark ? 0.30 : 0.20)
                                             if (modelData.rightType === "info") return theme.hover
                                             return "transparent"
                                         }

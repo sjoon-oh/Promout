@@ -4,7 +4,7 @@ Item {
     id: root
 
     property string name: "prompt"
-    property color color: "#222425"
+    property color color: "#0c0d10"
     property real strokeWidth: 1.8
 
     implicitWidth: 16

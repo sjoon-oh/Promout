@@ -80,6 +80,7 @@ Pane {
 
         Flickable {
             id: flick
+            visible: !PromptController.trashMode
             anchors.fill: parent
             anchors.margins: 10
             contentWidth: Math.max(width, PromptGraphModel.contentWidth * root.zoom)
@@ -140,7 +141,25 @@ Pane {
                         ctx.clearRect(0, 0, width, height)
                         ctx.lineCap = "round"
                         ctx.lineJoin = "round"
+                        const selectedId = PromptController.selectedPromptId
                         const endpoints = ({})
+                        const parentByChild = ({})
+                        const selectedPathEdges = ({})
+
+                        for (let i = 0; i < PromptGraphModel.edgeCount(); ++i) {
+                            const edge = PromptGraphModel.edgeAt(i)
+                            if (!edge.linkEdge) {
+                                parentByChild[edge.targetId] = edge.sourceId
+                            }
+                        }
+
+                        let cursor = selectedId
+                        while (cursor && parentByChild[cursor]) {
+                            const parentId = parentByChild[cursor]
+                            selectedPathEdges[parentId + "->" + cursor] = true
+                            cursor = parentId
+                        }
+
                         for (let i = 0; i < nodeRepeater.count; ++i) {
                             const card = nodeRepeater.itemAt(i)
                             if (card) {
@@ -162,11 +181,12 @@ Pane {
                             const target = targetEndpoint
                                     ? { x: targetEndpoint.leftX, y: targetEndpoint.y }
                                     : { x: edge.targetX, y: edge.targetY }
+                            const isSelectedPath = !!selectedPathEdges[edge.sourceId + "->" + edge.targetId]
                             const dx = Math.max(48, Math.abs(target.x - source.x) / 2)
-                            ctx.lineWidth = edge.linkEdge ? 1.7 : 2.0
-                            ctx.strokeStyle = edge.linkEdge ? theme.accent : theme.edge
+                            ctx.lineWidth = isSelectedPath ? 3.0 : (edge.linkEdge ? 1.7 : 2.0)
+                            ctx.strokeStyle = isSelectedPath ? theme.selection : (edge.linkEdge ? theme.accent : theme.edge)
                             if (ctx.setLineDash) {
-                                ctx.setLineDash(edge.linkEdge ? [7, 6] : [])
+                                ctx.setLineDash(edge.linkEdge ? [7, 6] : (isSelectedPath ? [3, 4] : []))
                             }
                             ctx.beginPath()
                             ctx.moveTo(source.x, source.y)
@@ -188,6 +208,9 @@ Pane {
                         function onMapGeometryChanged() {
                             root.queueEdgeRepaint()
                             edgePulse.restart()
+                        }
+                        function onSelectedPromptIdChanged() {
+                            root.queueEdgeRepaint()
                         }
                     }
 
@@ -309,6 +332,7 @@ Pane {
         }
 
         MouseArea {
+            visible: !PromptController.trashMode
             anchors.fill: parent
             acceptedButtons: Qt.NoButton
             onWheel: function(wheel) {
@@ -320,6 +344,7 @@ Pane {
 
         Row {
             id: overviewActionBar
+            visible: !PromptController.trashMode
             anchors.left: parent.left
             anchors.bottom: parent.bottom
             anchors.margins: 14
@@ -401,6 +426,7 @@ Pane {
 
         Label {
             id: zoomBadge
+            visible: !PromptController.trashMode
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.margins: 14
@@ -420,6 +446,15 @@ Pane {
                 border.width: 1
                 border.color: theme.border
             }
+        }
+
+        Label {
+            anchors.centerIn: parent
+            visible: PromptController.trashMode
+            text: qsTr("Empty")
+            color: theme.mutedText
+            font.pixelSize: 20
+            font.bold: true
         }
     }
 }

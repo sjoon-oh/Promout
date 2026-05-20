@@ -48,12 +48,12 @@ Pane {
 
     Behavior on x {
         enabled: root.animatePosition
-        NumberAnimation { duration: 360; easing.type: Easing.OutBack; easing.overshoot: 1.35 }
+        NumberAnimation { duration: 420; easing.type: Easing.OutBack; easing.overshoot: 1.65 }
     }
 
     Behavior on y {
         enabled: root.animatePosition
-        NumberAnimation { duration: 360; easing.type: Easing.OutBack; easing.overshoot: 1.35 }
+        NumberAnimation { duration: 440; easing.type: Easing.OutBack; easing.overshoot: 1.75 }
     }
 
     Behavior on opacity {
@@ -64,10 +64,18 @@ Pane {
         id: appearAnimation
         alwaysRunToEnd: true
         ParallelAnimation {
-            NumberAnimation { target: root; property: "opacity"; to: 1.0; duration: 110; easing.type: Easing.OutCubic }
-            NumberAnimation { target: root; property: "scale"; to: 1.08; duration: 170; easing.type: Easing.OutBack; easing.overshoot: 1.7 }
+            NumberAnimation { target: root; property: "opacity"; to: 1.0; duration: 120; easing.type: Easing.OutCubic }
+            NumberAnimation { target: root; property: "scale"; to: 1.1; duration: 220; easing.type: Easing.OutBack; easing.overshoot: 1.9 }
         }
-        NumberAnimation { target: root; property: "scale"; to: 1.0; duration: 130; easing.type: Easing.OutCubic }
+        NumberAnimation { target: root; property: "scale"; to: 1.0; duration: 160; easing.type: Easing.OutCubic }
+    }
+
+    SequentialAnimation {
+        id: dropBounceAnimation
+        alwaysRunToEnd: true
+        NumberAnimation { target: root; property: "scale"; to: 1.08; duration: 90; easing.type: Easing.OutCubic }
+        NumberAnimation { target: root; property: "scale"; to: 0.97; duration: 110; easing.type: Easing.OutCubic }
+        NumberAnimation { target: root; property: "scale"; to: 1.0; duration: 130; easing.type: Easing.OutBack; easing.overshoot: 1.3 }
     }
 
     Component.onCompleted: appearAnimation.start()
@@ -122,6 +130,7 @@ Pane {
         onReleased: function(mouse) {
             if (root.dragged) {
                 root.nodeMoved(root.nodeId, Math.round(root.x), Math.round(root.y))
+                dropBounceAnimation.restart()
             }
         }
 
