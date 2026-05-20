@@ -225,6 +225,14 @@ Important source areas:
 
 ## Version log
 
+### 0.9.6.2
+
+- Improved large-library responsiveness in the Overview and Navigator paths by reducing repeated rebuild/lookups and tightening model update behavior.
+- Optimized Overview edge rendering by batching endpoint resolution and throttling repaint frequency, and added viewport-aware node visibility to reduce off-screen rendering cost.
+- Improved revision comparison UX: Current vs Revision panes are now aligned in a synchronized side-by-side diff view with per-line added/deleted/modified highlighting.
+- Added a lightweight approximate memory usage indicator in the navigator footer for quick runtime health checks.
+- Refined search behavior to prefer FTS5 when available and use deterministic local matching fallback behavior when full-text indexing is unavailable.
+
 ### 0.9.6
 
 - Added true prompt reference/alias links via the new `prompt_links` schema migration.

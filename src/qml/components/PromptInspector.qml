@@ -20,6 +20,8 @@ Pane {
     readonly property int headingTextSize: 14
     property var revisionItems: []
     property var selectedRevisionDetails: ({})
+    property var revisionDiffLines: []
+    readonly property int maxDiffLines: 6000
     property Window ownerWindow: null
 
     function refreshRevisionItems() {
@@ -28,7 +30,109 @@ Pane {
 
     function openRevisionDetails(revisionId) {
         selectedRevisionDetails = PromptController.revisionDetails(revisionId)
+        revisionDiffLines = buildApproxLineDiff(PromptController.selectedBody,
+                                                selectedRevisionDetails.body ? selectedRevisionDetails.body : "")
         revisionDetailsWindow.open()
+    }
+
+    function buildApproxLineDiff(currentText, revisionText) {
+        const currentLines = String(currentText || "").split(/\r?\n/)
+        const revisionLines = String(revisionText || "").split(/\r?\n/)
+        const rows = []
+        const lookahead = 20
+        let i = 0
+        let j = 0
+
+        function pushRow(leftText, rightText, leftType, rightType) {
+            if (rows.length >= root.maxDiffLines) {
+                return false
+            }
+            rows.push({
+                left: leftText,
+                right: rightText,
+                leftType: leftType,
+                rightType: rightType
+            })
+            return true
+        }
+
+        while (i < currentLines.length && j < revisionLines.length) {
+            if (currentLines[i] === revisionLines[j]) {
+                if (!pushRow(currentLines[i], revisionLines[j], "same", "same")) {
+                    break
+                }
+                ++i
+                ++j
+                continue
+            }
+
+            let matched = false
+            for (let offset = 1; offset <= lookahead && (j + offset) < revisionLines.length; ++offset) {
+                if (currentLines[i] === revisionLines[j + offset]) {
+                    for (let k = 0; k < offset; ++k) {
+                        if (!pushRow("", revisionLines[j + k], "empty", "added")) {
+                            matched = true
+                            break
+                        }
+                    }
+                    j += offset
+                    matched = true
+                    break
+                }
+            }
+            if (matched) {
+                continue
+            }
+
+            for (let offset = 1; offset <= lookahead && (i + offset) < currentLines.length; ++offset) {
+                if (currentLines[i + offset] === revisionLines[j]) {
+                    for (let k = 0; k < offset; ++k) {
+                        if (!pushRow(currentLines[i + k], "", "deleted", "empty")) {
+                            matched = true
+                            break
+                        }
+                    }
+                    i += offset
+                    matched = true
+                    break
+                }
+            }
+            if (matched) {
+                continue
+            }
+
+            if (!pushRow(currentLines[i], revisionLines[j], "modified", "modified")) {
+                break
+            }
+            ++i
+            ++j
+        }
+
+        while (i < currentLines.length && rows.length < root.maxDiffLines) {
+            if (!pushRow(currentLines[i], "", "deleted", "empty")) {
+                break
+            }
+            ++i
+        }
+
+        while (j < revisionLines.length && rows.length < root.maxDiffLines) {
+            if (!pushRow("", revisionLines[j], "empty", "added")) {
+                break
+            }
+            ++j
+        }
+
+        const overflow = i < currentLines.length || j < revisionLines.length
+        if (overflow) {
+            rows.push({
+                left: qsTr("… diff truncated for performance …"),
+                right: qsTr("… diff truncated for performance …"),
+                leftType: "info",
+                rightType: "info"
+            })
+        }
+
+        return rows
     }
 
 
@@ -727,62 +831,96 @@ Pane {
                         anchors.fill: parent
                         spacing: 6
 
-                        Label {
-                            text: qsTr("Current")
-                            font.bold: true
-                            color: theme.text
-                        }
-
-                        TextArea {
+                        RowLayout {
                             Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            readOnly: true
-                            wrapMode: TextEdit.WordWrap
-                            text: PromptController.selectedBody
-                            color: theme.text
-                            background: Rectangle {
-                                radius: 8
-                                color: theme.field
-                                border.width: 1
-                                border.color: theme.borderSubtle
+                            spacing: 8
+
+                            Label {
+                                text: qsTr("Current")
+                                font.bold: true
+                                color: theme.text
+                                Layout.fillWidth: true
+                            }
+
+                            Label {
+                                text: qsTr("Revision")
+                                font.bold: true
+                                color: theme.text
+                                Layout.fillWidth: true
                             }
                         }
-                    }
-                }
 
-                Frame {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    padding: 8
-                    background: Rectangle {
-                        radius: 10
-                        color: theme.card
-                        border.width: 1
-                        border.color: theme.borderSubtle
-                    }
-
-                    ColumnLayout {
-                        anchors.fill: parent
-                        spacing: 6
-
-                        Label {
-                            text: qsTr("Revision")
-                            font.bold: true
-                            color: theme.text
-                        }
-
-                        TextArea {
+                        Rectangle {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            readOnly: true
-                            wrapMode: TextEdit.WordWrap
-                            text: root.selectedRevisionDetails.body ? root.selectedRevisionDetails.body : ""
-                            color: theme.text
-                            background: Rectangle {
-                                radius: 8
-                                color: theme.field
-                                border.width: 1
-                                border.color: theme.borderSubtle
+                            radius: 8
+                            color: theme.field
+                            border.width: 1
+                            border.color: theme.borderSubtle
+
+                            ListView {
+                                anchors.fill: parent
+                                anchors.margins: 4
+                                clip: true
+                                model: root.revisionDiffLines
+                                spacing: 0
+
+                                delegate: RowLayout {
+                                    required property var modelData
+                                    width: ListView.view.width
+                                    height: 22
+                                    spacing: 8
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        radius: 4
+                                        color: {
+                                            if (modelData.leftType === "added") return "#1f5132"
+                                            if (modelData.leftType === "deleted") return "#6a2b2b"
+                                            if (modelData.leftType === "modified") return "#5a4b1c"
+                                            if (modelData.leftType === "info") return theme.hover
+                                            return "transparent"
+                                        }
+
+                                        Label {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 6
+                                            anchors.rightMargin: 6
+                                            verticalAlignment: Text.AlignVCenter
+                                            text: modelData.left
+                                            color: theme.text
+                                            elide: Text.ElideRight
+                                            font.family: "monospace"
+                                            font.pixelSize: 12
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        radius: 4
+                                        color: {
+                                            if (modelData.rightType === "added") return "#1f5132"
+                                            if (modelData.rightType === "deleted") return "#6a2b2b"
+                                            if (modelData.rightType === "modified") return "#5a4b1c"
+                                            if (modelData.rightType === "info") return theme.hover
+                                            return "transparent"
+                                        }
+
+                                        Label {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 6
+                                            anchors.rightMargin: 6
+                                            verticalAlignment: Text.AlignVCenter
+                                            text: modelData.right
+                                            color: theme.text
+                                            elide: Text.ElideRight
+                                            font.family: "monospace"
+                                            font.pixelSize: 12
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

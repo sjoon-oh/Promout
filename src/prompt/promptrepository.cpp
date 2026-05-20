@@ -251,6 +251,25 @@ QStringList normalizedSearchTokens(const QString &search_text)
     return tokens;
 }
 
+QString searchableTextForNode(const PromptNode &node)
+{
+    QStringList parts;
+    parts.reserve(8);
+    parts << node.title << node.effectiveBody() << node.effectiveDescription() << node.effectiveTags()
+          << node.link_target_title << node.link_target_id;
+
+    const QStringList tag_pieces = node.effectiveTags().split(QLatin1Char(','), Qt::SkipEmptyParts);
+    for (const QString &tag_piece : tag_pieces) {
+        const QString tag = tag_piece.trimmed();
+        if (!tag.isEmpty()) {
+            parts << tag;
+            parts << QStringLiteral("#%1").arg(tag.startsWith(QLatin1Char('#')) ? tag.mid(1) : tag);
+        }
+    }
+
+    return parts.join(QLatin1Char(' ')).toCaseFolded();
+}
+
 QString fts5QueryFromTokens(const QStringList &tokens)
 {
     QStringList terms;
@@ -270,12 +289,14 @@ QString fts5QueryFromTokens(const QStringList &tokens)
 bool PromptRepository::open(const QString &database_path, QString *error_message)
 {
     const QString path = database_path.isEmpty() ? defaultDatabasePath() : database_path;
+    fts5_available_cache_.reset();
     return database_manager_.open(path, error_message);
 }
 
 void PromptRepository::close()
 {
     transaction_depth_ = 0;
+    fts5_available_cache_.reset();
     database_manager_.close();
 }
 
@@ -286,7 +307,10 @@ bool PromptRepository::initializeSchema(QString *error_message)
         return false;
     }
 
-    return PromptDatabaseMigrator::migrate(database_manager_.database(), databasePath(), nullptr, error_message);
+    fts5_available_cache_.reset();
+    const bool ok = PromptDatabaseMigrator::migrate(database_manager_.database(), databasePath(), nullptr, error_message);
+    fts5_available_cache_.reset();
+    return ok;
 }
 
 int PromptRepository::schemaVersion(QString *error_message) const
@@ -580,13 +604,25 @@ bool PromptRepository::isFullTextSearchAvailable(QString *error_message) const
         return false;
     }
 
+    if (fts5_available_cache_.has_value()) {
+        return *fts5_available_cache_;
+    }
+
     QString table_error;
     const bool has_table = tableExists(database_manager_.database(), QStringLiteral("prompt_nodes_fts"), &table_error);
     if (!table_error.isEmpty()) {
         setError(error_message, table_error);
+        fts5_available_cache_ = false;
         return false;
     }
-    return has_table && sqliteFts5Available(database_manager_.database());
+    if (!has_table) {
+        fts5_available_cache_ = false;
+        return false;
+    }
+
+    const bool available = sqliteFts5Available(database_manager_.database());
+    fts5_available_cache_ = available;
+    return available;
 }
 
 QStringList PromptRepository::searchPromptIds(const QString &search_text, QString *error_message) const
@@ -633,7 +669,7 @@ QStringList PromptRepository::searchPromptIds(const QString &search_text, Search
         }
     }
 
-    // Auto mode falls back to deterministic SQL LIKE search if FTS5 is not compiled
+    // Auto mode falls back to deterministic in-memory filtering if FTS5 is not compiled
     // into SQLite, the virtual table is missing, or MATCH fails for any reason.
     return searchPromptIdsWithFallback(tokens, include_trashed, error_message);
 }
@@ -2297,44 +2333,56 @@ QStringList PromptRepository::searchPromptIdsWithFallback(const QStringList &tok
         return {};
     }
 
-    QStringList clauses;
-    clauses.reserve(tokens.size());
-    for (int index = 0; index < tokens.size(); ++index) {
-        const QString suffix = QString::number(index);
-        clauses.push_back(QStringLiteral("(lower(p.title) LIKE :token%1 OR "
-                                         "lower(p.body) LIKE :token%1 OR "
-                                         "lower(p.description) LIKE :token%1 OR "
-                                         "lower(p.tags) LIKE :token%1 OR "
-                                         "(t.deleted_at IS NULL AND (" 
-                                         "lower(t.title) LIKE :token%1 OR "
-                                         "lower(t.body) LIKE :token%1 OR "
-                                         "lower(t.description) LIKE :token%1 OR "
-                                         "lower(t.tags) LIKE :token%1)))").arg(suffix));
-    }
-
-    const QString sql = QStringLiteral("SELECT p.id FROM prompt_nodes p "
-                                       "LEFT JOIN prompt_links pl ON pl.alias_prompt_id = p.id "
-                                       "LEFT JOIN prompt_nodes t ON t.id = pl.target_prompt_id "
-                                       "WHERE %1%2 "
-                                       "ORDER BY lower(p.title), p.updated_at DESC, p.id")
-                            .arg(include_trashed ? QString() : QStringLiteral("p.deleted_at IS NULL AND "),
-                                 clauses.join(QStringLiteral(" AND ")));
-
-    QSqlQuery query(database_manager_.database());
-    query.setForwardOnly(true);
-    query.prepare(sql);
-    for (int index = 0; index < tokens.size(); ++index) {
-        query.bindValue(QStringLiteral(":token%1").arg(index), QStringLiteral("%%1%").arg(tokens.at(index)));
-    }
-
     QStringList ids;
-    if (!query.exec()) {
-        setError(error_message, query.lastError().text());
+    QVector<PromptNode> nodes;
+    QString load_error;
+    const QVector<PromptNode> active_nodes = loadNodes(&load_error);
+    if (!load_error.isEmpty()) {
+        setError(error_message, load_error);
         return ids;
     }
+    nodes = active_nodes;
 
-    while (query.next()) {
-        ids.push_back(query.value(0).toString());
+    if (include_trashed) {
+        load_error.clear();
+        const QVector<PromptNode> trashed_nodes = loadTrashedNodes(&load_error);
+        if (!load_error.isEmpty()) {
+            setError(error_message, load_error);
+            return ids;
+        }
+        nodes += trashed_nodes;
+    }
+
+    QVector<PromptNode> matches;
+    matches.reserve(nodes.size());
+    for (const PromptNode &node : nodes) {
+        const QString haystack = searchableTextForNode(node);
+        bool matched = true;
+        for (const QString &token : tokens) {
+            if (!haystack.contains(token)) {
+                matched = false;
+                break;
+            }
+        }
+        if (matched) {
+            matches.push_back(node);
+        }
+    }
+
+    std::sort(matches.begin(), matches.end(), [](const PromptNode &left, const PromptNode &right) {
+        const int title_compare = QString::localeAwareCompare(left.title, right.title);
+        if (title_compare != 0) {
+            return title_compare < 0;
+        }
+        if (left.updated_at != right.updated_at) {
+            return left.updated_at > right.updated_at;
+        }
+        return left.id < right.id;
+    });
+
+    ids.reserve(matches.size());
+    for (const PromptNode &node : matches) {
+        ids.push_back(node.id);
     }
     return ids;
 }

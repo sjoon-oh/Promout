@@ -283,6 +283,15 @@ Pane {
                 onPromptPermanentDeleteRequested: (promptId, promptTitle) => root.promptPermanentDeleteRequested(promptId, promptTitle)
             }
         }
+
+        Label {
+            Layout.fillWidth: true
+            text: PromptController.approximateMemoryUsage
+            color: theme.subtleText
+            horizontalAlignment: Text.AlignRight
+            elide: Text.ElideRight
+            font.pixelSize: 10
+        }
     }
 
     Window {

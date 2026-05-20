@@ -52,16 +52,13 @@ Pane {
     }
 
     function liveEndpoint(nodeId, fallbackX, fallbackY, sourceSide) {
-        for (let i = 0; i < nodeRepeater.count; ++i) {
-            const card = nodeRepeater.itemAt(i)
-            if (card && card.nodeId === nodeId) {
-                return {
-                    x: sourceSide ? card.x + card.width : card.x,
-                    y: card.y + card.height / 2
-                }
-            }
-        }
         return { x: fallbackX, y: fallbackY }
+    }
+
+    function queueEdgeRepaint() {
+        if (!edgeRepaintTimer.running) {
+            edgeRepaintTimer.start()
+        }
     }
 
     clip: true
@@ -108,6 +105,13 @@ Pane {
                     onTriggered: ghostCardModel.clear()
                 }
 
+                Timer {
+                    id: edgeRepaintTimer
+                    interval: 16
+                    repeat: false
+                    onTriggered: edgeCanvas.requestPaint()
+                }
+
                 MouseArea {
                     anchors.fill: parent
                     acceptedButtons: Qt.LeftButton
@@ -136,11 +140,28 @@ Pane {
                         ctx.clearRect(0, 0, width, height)
                         ctx.lineCap = "round"
                         ctx.lineJoin = "round"
+                        const endpoints = ({})
+                        for (let i = 0; i < nodeRepeater.count; ++i) {
+                            const card = nodeRepeater.itemAt(i)
+                            if (card) {
+                                endpoints[card.nodeId] = {
+                                    leftX: card.x,
+                                    rightX: card.x + card.width,
+                                    y: card.y + card.height / 2
+                                }
+                            }
+                        }
 
                         for (let i = 0; i < PromptGraphModel.edgeCount(); ++i) {
                             const edge = PromptGraphModel.edgeAt(i)
-                            const source = root.liveEndpoint(edge.sourceId, edge.sourceX, edge.sourceY, true)
-                            const target = root.liveEndpoint(edge.targetId, edge.targetX, edge.targetY, false)
+                            const sourceEndpoint = endpoints[edge.sourceId]
+                            const targetEndpoint = endpoints[edge.targetId]
+                            const source = sourceEndpoint
+                                    ? { x: sourceEndpoint.rightX, y: sourceEndpoint.y }
+                                    : { x: edge.sourceX, y: edge.sourceY }
+                            const target = targetEndpoint
+                                    ? { x: targetEndpoint.leftX, y: targetEndpoint.y }
+                                    : { x: edge.targetX, y: edge.targetY }
                             const dx = Math.max(48, Math.abs(target.x - source.x) / 2)
                             ctx.lineWidth = edge.linkEdge ? 1.7 : 2.0
                             ctx.strokeStyle = edge.linkEdge ? theme.accent : theme.edge
@@ -165,7 +186,8 @@ Pane {
                             root.captureGhostCards()
                         }
                         function onMapGeometryChanged() {
-                            edgeCanvas.repaintWithPulse()
+                            root.queueEdgeRepaint()
+                            edgePulse.restart()
                         }
                     }
 
@@ -239,8 +261,18 @@ Pane {
 
                     PromptNodeCard {
                         z: 2
-                        onXChanged: edgeCanvas.requestPaint()
-                        onYChanged: edgeCanvas.requestPaint()
+                        visible: {
+                            const margin = 220
+                            const leftBound = flick.contentX / root.zoom - margin
+                            const rightBound = (flick.contentX + flick.width) / root.zoom + margin
+                            const topBound = flick.contentY / root.zoom - margin
+                            const bottomBound = (flick.contentY + flick.height) / root.zoom + margin
+                            const cardRight = x + width
+                            const cardBottom = y + height
+                            return cardRight >= leftBound && x <= rightBound && cardBottom >= topBound && y <= bottomBound
+                        }
+                        onXChanged: root.queueEdgeRepaint()
+                        onYChanged: root.queueEdgeRepaint()
                         onClicked: promptId => PromptController.selectPrompt(promptId)
                         onDoubleClicked: promptId => {
                             PromptController.selectPrompt(promptId)

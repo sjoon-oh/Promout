@@ -9,6 +9,7 @@
 #include <QUrl>
 #include <QVariantList>
 #include <QVector>
+#include <QTimer>
 
 #include <functional>
 #include <optional>
@@ -53,6 +54,7 @@ class PromptController final : public QObject
     Q_PROPERTY(int selectedRevisionCount READ selectedRevisionCount NOTIFY revisionHistoryChanged)
     Q_PROPERTY(QStringList allTags READ allTags NOTIFY tagsChanged)
     Q_PROPERTY(QString tagFilter READ tagFilter NOTIFY tagFilterChanged)
+    Q_PROPERTY(QString approximateMemoryUsage READ approximateMemoryUsage NOTIFY approximateMemoryUsageChanged)
 
 public:
     PromptController(PromptRepository *repository, PromptGraphModel *graph_model, PromptTreeModel *tree_model = nullptr, QObject *parent = nullptr);
@@ -92,6 +94,7 @@ public:
     [[nodiscard]] int selectedRevisionCount() const;
     [[nodiscard]] QStringList allTags() const;
     [[nodiscard]] QString tagFilter() const;
+    [[nodiscard]] QString approximateMemoryUsage() const;
 
     Q_INVOKABLE bool load();
     Q_INVOKABLE void showLibrary();
@@ -170,6 +173,7 @@ Q_SIGNALS:
     void tagFilterChanged();
     void userMessage(const QString &message);
     void errorOccurred(const QString &message);
+    void approximateMemoryUsageChanged();
 
 private:
     [[nodiscard]] bool refreshAndSelect(const QString &preferred_id);
@@ -185,6 +189,7 @@ private:
     [[nodiscard]] std::optional<QString> composePromptBodies(const QVector<PromptNode> &nodes, QString *error_message = nullptr) const;
     [[nodiscard]] QString composeMarkdownForNode(const PromptNode &node) const;
     bool copyTextToClipboard(const QString &text, const QString &success_message);
+    void refreshApproximateMemoryUsage();
 
     struct UndoCommand
     {
@@ -213,6 +218,8 @@ private:
     QString selected_link_target_id_;
     QString selected_link_target_title_;
     bool selected_link_broken_ = false;
+    QString approximate_memory_usage_;
+    QTimer memory_usage_timer_;
     QStringList all_tags_;
     QString tag_filter_;
     int prompt_count_ = 0;

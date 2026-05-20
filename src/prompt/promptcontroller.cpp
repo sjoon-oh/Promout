@@ -5,7 +5,6 @@
 
 #include <QClipboard>
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QRegularExpression>
@@ -13,6 +12,13 @@
 #include <QStringConverter>
 #include <QTextStream>
 #include <QVariantMap>
+#include <QFile>
+
+#if defined(Q_OS_MACOS)
+#include <mach/mach.h>
+#elif defined(Q_OS_LINUX)
+#include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -130,6 +136,44 @@ QString importSummaryText(const PromptMarkdownWorkspace::ImportResult &result)
     }
     return parts.join(QStringLiteral(", "));
 }
+
+qint64 currentProcessResidentBytes()
+{
+#if defined(Q_OS_MACOS)
+    mach_task_basic_info info;
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    const kern_return_t result = task_info(mach_task_self(),
+                                           MACH_TASK_BASIC_INFO,
+                                           reinterpret_cast<task_info_t>(&info),
+                                           &count);
+    if (result == KERN_SUCCESS) {
+        return static_cast<qint64>(info.resident_size);
+    }
+    return -1;
+#elif defined(Q_OS_LINUX)
+    QFile file(QStringLiteral("/proc/self/statm"));
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return -1;
+    }
+    const QByteArray line = file.readLine().trimmed();
+    const QList<QByteArray> parts = line.split(' ');
+    if (parts.size() < 2) {
+        return -1;
+    }
+    bool ok = false;
+    const qint64 resident_pages = parts.at(1).toLongLong(&ok);
+    if (!ok || resident_pages < 0) {
+        return -1;
+    }
+    const long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size <= 0) {
+        return -1;
+    }
+    return resident_pages * static_cast<qint64>(page_size);
+#else
+    return -1;
+#endif
+}
 } // namespace
 
 PromptController::PromptController(PromptRepository *repository, PromptGraphModel *graph_model, PromptTreeModel *tree_model, QObject *parent)
@@ -138,6 +182,11 @@ PromptController::PromptController(PromptRepository *repository, PromptGraphMode
     , graph_model_(graph_model)
     , tree_model_(tree_model)
 {
+    memory_usage_timer_.setInterval(2000);
+    memory_usage_timer_.setSingleShot(false);
+    connect(&memory_usage_timer_, &QTimer::timeout, this, &PromptController::refreshApproximateMemoryUsage);
+    memory_usage_timer_.start();
+    refreshApproximateMemoryUsage();
 }
 
 QString PromptController::selectedPromptId() const
@@ -355,6 +404,11 @@ QStringList PromptController::allTags() const
 QString PromptController::tagFilter() const
 {
     return tag_filter_;
+}
+
+QString PromptController::approximateMemoryUsage() const
+{
+    return approximate_memory_usage_;
 }
 
 bool PromptController::load()
@@ -1539,6 +1593,19 @@ QString PromptController::compactBytes(qint64 value) const
     return QStringLiteral("%1B").arg(formatCompact(value));
 }
 
+void PromptController::refreshApproximateMemoryUsage()
+{
+    const qint64 resident_bytes = currentProcessResidentBytes();
+    const QString next_value = resident_bytes <= 0
+        ? QStringLiteral("Memory: n/a")
+        : QStringLiteral("Memory: ~%1B").arg(formatCompact(resident_bytes));
+    if (approximate_memory_usage_ == next_value) {
+        return;
+    }
+    approximate_memory_usage_ = next_value;
+    Q_EMIT approximateMemoryUsageChanged();
+}
+
 void PromptController::copyPromptSelectionToClipboard(const QStringList &ids)
 {
     if (!hasSelection()) {
@@ -1937,8 +2004,18 @@ void PromptController::applySearchTextToModel(const QString &search_text)
         return;
     }
 
+    QString availability_error;
+    const bool fts_available = repository_->isFullTextSearchAvailable(&availability_error);
+    if (!fts_available) {
+        if (!availability_error.isEmpty()) {
+            reportError(QStringLiteral("Prompt search failed; using local fallback: %1").arg(availability_error));
+        }
+        graph_model_->setSearchText(normalized);
+        return;
+    }
+
     QString error_message;
-    const QStringList match_ids = repository_->searchPromptIds(normalized, &error_message);
+    const QStringList match_ids = repository_->searchPromptIds(normalized, PromptRepository::SearchBackend::Fts5, &error_message);
     if (!error_message.isEmpty()) {
         reportError(QStringLiteral("Prompt search failed; using local fallback: %1").arg(error_message));
         graph_model_->setSearchText(normalized);

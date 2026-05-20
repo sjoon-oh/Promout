@@ -67,11 +67,11 @@ private:
     [[nodiscard]] TreeItem *itemFromIndex(const QModelIndex &index) const;
     [[nodiscard]] QModelIndex indexForItem(TreeItem *item) const;
     [[nodiscard]] bool matchesSearch(const PromptNode &node) const;
-    void emitSubtreeDataChanged(TreeItem *item, const QVector<int> &roles);
     void rebuildIndexMap();
 
     std::unique_ptr<TreeItem> root_item_;
     QHash<QString, TreeItem *> items_by_id_;
     QString selected_prompt_id_;
     QString search_text_;
+    QString search_text_folded_;
 };

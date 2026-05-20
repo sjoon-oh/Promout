@@ -514,6 +514,7 @@ void PromptGraphModel::setNodes(const QVector<PromptNode> &nodes)
         Q_EMIT selectedPromptIdChanged();
     }
 
+    rebuildStaticGraphCache();
     rebuildMapItems();
     updateCurrentSearchResultIndex();
     endResetModel();
@@ -880,31 +881,12 @@ QString PromptGraphModel::selectPreviousSearchResult()
 
 void PromptGraphModel::rebuildMapItems()
 {
-    QHash<QString, QVector<PromptNode>> children_by_parent;
-    for (const PromptNode &node : nodes_) {
-        children_by_parent[node.parent_id].push_back(node);
-    }
-
-    auto sort_children = [](QVector<PromptNode> &children) {
-        std::sort(children.begin(), children.end(), [](const PromptNode &left, const PromptNode &right) {
-            if (left.sort_order != right.sort_order) {
-                return left.sort_order < right.sort_order;
-            }
-            return QString::localeAwareCompare(left.title, right.title) < 0;
-        });
-    };
-
-    for (auto iter = children_by_parent.begin(); iter != children_by_parent.end(); ++iter) {
-        sort_children(iter.value());
-    }
-
-    rebuildSearchFilter(children_by_parent);
-
-    const QHash<QString, QPoint> automatic_positions = autoLayoutPositions(nodes_, children_by_parent);
+    rebuildSearchFilter();
 
     map_items_.clear();
     map_edges_.clear();
     search_result_ids_.clear();
+    row_by_id_.clear();
 
     QSet<QString> visited;
 
@@ -915,14 +897,14 @@ void PromptGraphModel::rebuildMapItems()
         visited.insert(node.id);
 
         const bool include_node = !hasActiveFilter() || search_visible_ids_.contains(node.id);
-        const QVector<PromptNode> children = children_by_parent.value(node.id);
+        const QVector<PromptNode> children = children_by_parent_.value(node.id);
         const bool collapsed = !hasActiveFilter() && collapsed_ids_.contains(node.id);
 
         if (include_node) {
             MapItem item;
             item.node = node;
             item.depth = depth;
-            const QPoint default_position = automatic_positions.value(node.id,
+            const QPoint default_position = automatic_positions_.value(node.id,
                                                                       QPoint(kLeftMargin + depth * kHorizontalSpacing,
                                                                              kTopMargin + map_items_.size() * kVerticalSpacing));
             item.x = node.map_x >= 0 ? node.map_x : default_position.x();
@@ -931,6 +913,7 @@ void PromptGraphModel::rebuildMapItems()
             item.collapsed = collapsed;
             item.outline_visible = outline_visible;
             map_items_.push_back(item);
+            row_by_id_.insert(node.id, map_items_.size() - 1);
             if (exact_search_match_ids_.contains(node.id)) {
                 search_result_ids_.push_back(node.id);
             }
@@ -942,8 +925,7 @@ void PromptGraphModel::rebuildMapItems()
         }
     };
 
-    const QVector<PromptNode> roots = children_by_parent.value(QString());
-    for (const PromptNode &root : roots) {
+    for (const PromptNode &root : root_nodes_) {
         append_node(root, 0, true);
     }
 
@@ -963,17 +945,13 @@ void PromptGraphModel::rebuildMapEdges()
 {
     map_edges_.clear();
 
-    QHash<QString, MapItem> item_by_id;
     for (const MapItem &item : map_items_) {
-        item_by_id.insert(item.node.id, item);
-    }
-
-    for (const MapItem &item : map_items_) {
-        if (item.node.parent_id.isEmpty() || !item_by_id.contains(item.node.parent_id)) {
+        const auto parent_row = row_by_id_.constFind(item.node.parent_id);
+        if (item.node.parent_id.isEmpty() || parent_row == row_by_id_.constEnd()) {
             continue;
         }
 
-        const MapItem parent = item_by_id.value(item.node.parent_id);
+        const MapItem &parent = map_items_.at(*parent_row);
         MapEdge edge;
         edge.source_id = parent.node.id;
         edge.target_id = item.node.id;
@@ -985,11 +963,12 @@ void PromptGraphModel::rebuildMapEdges()
     }
 
     for (const MapItem &item : map_items_) {
-        if (!item.node.isLinked() || item.node.hasBrokenLink() || !item_by_id.contains(item.node.link_target_id)) {
+        const auto target_row = row_by_id_.constFind(item.node.link_target_id);
+        if (!item.node.isLinked() || item.node.hasBrokenLink() || target_row == row_by_id_.constEnd()) {
             continue;
         }
 
-        const MapItem target = item_by_id.value(item.node.link_target_id);
+        const MapItem &target = map_items_.at(*target_row);
         MapEdge edge;
         edge.source_id = item.node.id;
         edge.target_id = target.node.id;
@@ -1018,10 +997,10 @@ void PromptGraphModel::updateContentBounds()
 
 QPoint PromptGraphModel::defaultPositionForNode(const QString &id) const
 {
-    for (const MapItem &item : map_items_) {
-        if (item.node.id == id) {
-            return QPoint(kLeftMargin + item.depth * kHorizontalSpacing, kTopMargin);
-        }
+    const auto row = row_by_id_.constFind(id);
+    if (row != row_by_id_.constEnd()) {
+        const MapItem &item = map_items_.at(*row);
+        return QPoint(kLeftMargin + item.depth * kHorizontalSpacing, kTopMargin);
     }
     return QPoint(kLeftMargin, kTopMargin);
 }
@@ -1032,10 +1011,9 @@ int PromptGraphModel::rowForId(const QString &id) const
         return -1;
     }
 
-    for (int row = 0; row < map_items_.size(); ++row) {
-        if (map_items_.at(row).node.id == id) {
-            return row;
-        }
+    const auto row = row_by_id_.constFind(id);
+    if (row != row_by_id_.constEnd()) {
+        return *row;
     }
     return -1;
 }
@@ -1049,7 +1027,7 @@ bool PromptGraphModel::matchesSearch(const PromptNode &node) const
     return exact_search_match_ids_.contains(node.id);
 }
 
-void PromptGraphModel::rebuildSearchFilter(const QHash<QString, QVector<PromptNode>> &children_by_parent)
+void PromptGraphModel::rebuildSearchFilter()
 {
     exact_search_match_ids_.clear();
     search_visible_ids_.clear();
@@ -1070,7 +1048,19 @@ void PromptGraphModel::rebuildSearchFilter(const QHash<QString, QVector<PromptNo
             const QStringList tokens = searchTokens(search_text_);
             if (!tokens.isEmpty()) {
                 for (const PromptNode &node : nodes_) {
-                    if (nodeMatchesSearchTokens(node, tokens)) {
+                    const auto haystack = searchable_text_by_id_.constFind(node.id);
+                    if (haystack == searchable_text_by_id_.constEnd()) {
+                        continue;
+                    }
+
+                    bool matched = true;
+                    for (const QString &token : tokens) {
+                        if (!haystack.value().contains(token)) {
+                            matched = false;
+                            break;
+                        }
+                    }
+                    if (matched) {
                         exact_search_match_ids_.insert(node.id);
                     }
                 }
@@ -1128,7 +1118,7 @@ void PromptGraphModel::rebuildSearchFilter(const QHash<QString, QVector<PromptNo
                 return;
             }
             search_visible_ids_.insert(id);
-            const QVector<PromptNode> children = children_by_parent.value(id);
+            const QVector<PromptNode> children = children_by_parent_.value(id);
             for (const PromptNode &child : children) {
                 add_subtree(child.id);
             }
@@ -1143,6 +1133,40 @@ void PromptGraphModel::rebuildSearchFilter(const QHash<QString, QVector<PromptNo
         search_visible_ids_ = filter_match_ids;
         break;
     }
+}
+
+void PromptGraphModel::rebuildStaticGraphCache()
+{
+    children_by_parent_.clear();
+    root_nodes_.clear();
+    automatic_positions_.clear();
+    searchable_text_by_id_.clear();
+
+    for (const PromptNode &node : nodes_) {
+        children_by_parent_[node.parent_id].push_back(node);
+        searchable_text_by_id_.insert(node.id, searchableTextForNode(node));
+    }
+
+    auto sort_children = [](QVector<PromptNode> &children) {
+        std::sort(children.begin(), children.end(), [](const PromptNode &left, const PromptNode &right) {
+            if (left.sort_order != right.sort_order) {
+                return left.sort_order < right.sort_order;
+            }
+            return QString::localeAwareCompare(left.title, right.title) < 0;
+        });
+    };
+
+    for (auto iter = children_by_parent_.begin(); iter != children_by_parent_.end(); ++iter) {
+        sort_children(iter.value());
+    }
+
+    root_nodes_ = children_by_parent_.value(QString());
+    if (root_nodes_.isEmpty()) {
+        root_nodes_ = nodes_;
+        sort_children(root_nodes_);
+    }
+
+    automatic_positions_ = autoLayoutPositions(nodes_, children_by_parent_);
 }
 
 

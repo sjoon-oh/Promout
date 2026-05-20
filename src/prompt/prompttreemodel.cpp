@@ -256,8 +256,10 @@ void PromptTreeModel::setSearchText(const QString &search_text)
         return;
     }
 
+    beginResetModel();
     search_text_ = normalized;
-    emitSubtreeDataChanged(root_item_.get(), {MatchesSearchRole});
+    search_text_folded_ = search_text_.toCaseFolded();
+    endResetModel();
     Q_EMIT searchTextChanged();
 }
 
@@ -279,31 +281,10 @@ QModelIndex PromptTreeModel::indexForItem(TreeItem *item) const
 
 bool PromptTreeModel::matchesSearch(const PromptNode &node) const
 {
-    if (search_text_.isEmpty()) {
+    if (search_text_folded_.isEmpty()) {
         return false;
     }
 
-    const QString needle = search_text_.toCaseFolded();
-    return node.title.toCaseFolded().contains(needle) || node.effectiveBody().toCaseFolded().contains(needle)
-        || node.effectiveDescription().toCaseFolded().contains(needle) || node.effectiveTags().toCaseFolded().contains(needle);
-}
-
-void PromptTreeModel::emitSubtreeDataChanged(TreeItem *item, const QVector<int> &roles)
-{
-    if (item == nullptr) {
-        return;
-    }
-
-    if (!item->children.empty()) {
-        const QModelIndex parent_index = item == root_item_.get() ? QModelIndex() : indexForItem(item);
-        const QModelIndex first = index(0, 0, parent_index);
-        const QModelIndex last = index(static_cast<int>(item->children.size()) - 1, 0, parent_index);
-        if (first.isValid() && last.isValid()) {
-            Q_EMIT dataChanged(first, last, roles);
-        }
-    }
-
-    for (const auto &child : item->children) {
-        emitSubtreeDataChanged(child.get(), roles);
-    }
+    return node.title.toCaseFolded().contains(search_text_folded_) || node.effectiveBody().toCaseFolded().contains(search_text_folded_)
+        || node.effectiveDescription().toCaseFolded().contains(search_text_folded_) || node.effectiveTags().toCaseFolded().contains(search_text_folded_);
 }

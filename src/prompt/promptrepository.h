@@ -148,4 +148,5 @@ private:
 
     DatabaseManager database_manager_;
     int transaction_depth_ = 0;
+    mutable std::optional<bool> fts5_available_cache_;
 };

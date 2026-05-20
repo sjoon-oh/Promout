@@ -135,12 +135,13 @@ private:
     };
 
     void rebuildMapItems();
+    void rebuildStaticGraphCache();
     [[nodiscard]] QPoint defaultPositionForNode(const QString &id) const;
     void rebuildMapEdges();
     void updateContentBounds();
     [[nodiscard]] int rowForId(const QString &id) const;
     [[nodiscard]] bool matchesSearch(const PromptNode &node) const;
-    void rebuildSearchFilter(const QHash<QString, QVector<PromptNode>> &children_by_parent);
+    void rebuildSearchFilter();
     void updateCurrentSearchResultIndex();
     [[nodiscard]] QString selectAdjacentSearchResult(int direction);
     [[nodiscard]] bool matchesTagFilter(const PromptNode &node) const;
@@ -149,6 +150,11 @@ private:
     QVector<MapItem> map_items_;
     QVector<MapEdge> map_edges_;
     QHash<QString, PromptNode> nodes_by_id_;
+    QHash<QString, QVector<PromptNode>> children_by_parent_;
+    QVector<PromptNode> root_nodes_;
+    QHash<QString, QPoint> automatic_positions_;
+    QHash<QString, QString> searchable_text_by_id_;
+    QHash<QString, int> row_by_id_;
     QSet<QString> exact_search_match_ids_;
     QSet<QString> search_visible_ids_;
     std::optional<QSet<QString>> external_search_match_ids_;
