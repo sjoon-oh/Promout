@@ -10,6 +10,7 @@
 #include <QStringList>
 #include <QVariantMap>
 #include <QVector>
+#include <QVariantList>
 
 #include <optional>
 
@@ -28,6 +29,12 @@ class PromptGraphModel final : public QAbstractListModel
     Q_PROPERTY(int searchResultCount READ searchResultCount NOTIFY searchResultsChanged)
     Q_PROPERTY(int currentSearchResultIndex READ currentSearchResultIndex NOTIFY searchResultsChanged)
     Q_PROPERTY(QString currentSearchResultId READ currentSearchResultId NOTIFY searchResultsChanged)
+    Q_PROPERTY(int layoutMode READ layoutMode WRITE setLayoutMode NOTIFY layoutModeChanged)
+    Q_PROPERTY(int effectiveLayoutMode READ effectiveLayoutMode NOTIFY layoutModeChanged)
+    Q_PROPERTY(bool performanceMode READ performanceMode WRITE setPerformanceMode NOTIFY performanceModeChanged)
+    Q_PROPERTY(int layoutNodeCap READ layoutNodeCap WRITE setLayoutNodeCap NOTIFY layoutModeChanged)
+    Q_PROPERTY(QString mapFilterQuery READ mapFilterQuery WRITE setMapFilterQuery NOTIFY mapFilterQueryChanged)
+    Q_PROPERTY(QStringList workspaceNames READ workspaceNames NOTIFY workspaceNamesChanged)
 
 public:
     enum Role {
@@ -49,7 +56,9 @@ public:
         IsLinkedRole,
         LinkTargetIdRole,
         LinkTargetTitleRole,
-        LinkBrokenRole
+        LinkBrokenRole,
+        IsLockedRole,
+        IsHiddenRole
     };
     Q_ENUM(Role)
 
@@ -59,6 +68,20 @@ public:
         SearchMatchingSubtrees = 2
     };
     Q_ENUM(SearchMode)
+
+    enum LayoutMode {
+        LayoutForceDirected = 0,
+        LayoutGrid = 2,
+        LayoutHierarchical = 3
+    };
+    Q_ENUM(LayoutMode)
+
+    enum LayoutPreset {
+        PresetExplore = 0,
+        PresetStructure = 1,
+        PresetOverview = 2
+    };
+    Q_ENUM(LayoutPreset)
 
     explicit PromptGraphModel(QObject *parent = nullptr);
 
@@ -92,10 +115,33 @@ public:
     [[nodiscard]] int searchResultCount() const;
     [[nodiscard]] int currentSearchResultIndex() const;
     [[nodiscard]] QString currentSearchResultId() const;
+    [[nodiscard]] int layoutMode() const;
+    void setLayoutMode(int layout_mode);
+    [[nodiscard]] int effectiveLayoutMode() const;
+    [[nodiscard]] bool performanceMode() const;
+    void setPerformanceMode(bool enabled);
+    [[nodiscard]] int layoutNodeCap() const;
+    void setLayoutNodeCap(int node_cap);
+    [[nodiscard]] QString mapFilterQuery() const;
+    void setMapFilterQuery(const QString &query);
+    [[nodiscard]] QStringList workspaceNames() const;
 
     Q_INVOKABLE void toggleCollapsed(const QString &id);
+    Q_INVOKABLE void toggleLockedNode(const QString &id);
+    Q_INVOKABLE bool isNodeLocked(const QString &id) const;
+    Q_INVOKABLE void hideNode(const QString &id);
+    Q_INVOKABLE void hideNodes(const QStringList &ids);
+    Q_INVOKABLE void unhideNode(const QString &id);
+    Q_INVOKABLE void unhideAllNodes();
+    Q_INVOKABLE QStringList hiddenNodeIds() const;
+    Q_INVOKABLE QVariantList visibleNodeItems(const QString &query = QString()) const;
+    Q_INVOKABLE QVariantList hiddenNodeItems(const QString &query = QString()) const;
     Q_INVOKABLE void moveNode(const QString &id, int x, int y);
     Q_INVOKABLE void autoAlign();
+    Q_INVOKABLE void setLayoutPreset(int preset);
+    Q_INVOKABLE bool saveWorkspace(const QString &name);
+    Q_INVOKABLE bool loadWorkspace(const QString &name);
+    Q_INVOKABLE bool deleteWorkspace(const QString &name);
     Q_INVOKABLE int edgeCount() const;
     Q_INVOKABLE QVariantMap edgeAt(int index) const;
     Q_INVOKABLE QString selectNextSearchResult();
@@ -110,6 +156,10 @@ Q_SIGNALS:
     void filterChanged();
     void visiblePromptCountChanged();
     void mapGeometryChanged();
+    void layoutModeChanged();
+    void performanceModeChanged();
+    void mapFilterQueryChanged();
+    void workspaceNamesChanged();
 
 private:
     struct MapItem
@@ -136,11 +186,16 @@ private:
 
     void rebuildMapItems();
     void rebuildStaticGraphCache();
+    void rebuildAutomaticPositionsForCurrentLayout();
+    [[nodiscard]] QSet<QString> subtreeIds(const QString &id) const;
     [[nodiscard]] QPoint defaultPositionForNode(const QString &id) const;
     void rebuildMapEdges();
     void updateContentBounds();
     [[nodiscard]] int rowForId(const QString &id) const;
     [[nodiscard]] bool matchesSearch(const PromptNode &node) const;
+    [[nodiscard]] bool matchesMapFilter(const PromptNode &node) const;
+    [[nodiscard]] bool textMatchesMapFilter(const QString &text, const QString &query) const;
+    [[nodiscard]] QString promptPathForNode(const QString &id) const;
     void rebuildSearchFilter();
     void updateCurrentSearchResultIndex();
     [[nodiscard]] QString selectAdjacentSearchResult(int direction);
@@ -160,11 +215,18 @@ private:
     std::optional<QSet<QString>> external_search_match_ids_;
     QVector<QString> search_result_ids_;
     QSet<QString> collapsed_ids_;
+    QSet<QString> locked_ids_;
+    QSet<QString> hidden_ids_;
     QString selected_prompt_id_;
     QString search_text_;
     QString tag_filter_;
     QString tag_filter_key_;
     int search_mode_ = SearchMatchesWithAncestors;
+    int layout_mode_ = LayoutHierarchical;
+    bool performance_mode_ = false;
+    int layout_node_cap_ = 280;
+    QString map_filter_query_;
+    QStringList workspace_names_;
     int current_search_result_index_ = -1;
     int content_width_ = 640;
     int content_height_ = 480;

@@ -22,6 +22,18 @@ Pane {
     required property bool isLinked
     required property string linkTargetTitle
     required property bool linkBroken
+    required property bool isLocked
+    required property bool isHidden
+    required property string parentId
+    required property bool outlineVisible
+    property bool multiSelected: false
+    property bool useOverridePosition: false
+    property real overrideX: 0
+    property real overrideY: 0
+    property int layoutEpoch: 0
+    property int nodeDepth: 0
+    property int staggerSeed: 0
+    property bool cardReady: false
 
     property real dragStartX: 0
     property real dragStartY: 0
@@ -36,8 +48,8 @@ Pane {
     signal permanentDeleteRequested(string promptId, string promptTitle)
     signal nodeMoved(string promptId, int x, int y)
 
-    x: nodeX
-    y: nodeY
+    x: useOverridePosition ? overrideX : nodeX
+    y: useOverridePosition ? overrideY : nodeY
     width: 178
     height: 64
     padding: 8
@@ -78,7 +90,73 @@ Pane {
         NumberAnimation { target: root; property: "scale"; to: 1.0; duration: 130; easing.type: Easing.OutBack; easing.overshoot: 1.3 }
     }
 
-    Component.onCompleted: appearAnimation.start()
+    SequentialAnimation {
+        id: stateChangeAnimation
+        alwaysRunToEnd: true
+        ParallelAnimation {
+            NumberAnimation { target: root; property: "scale"; to: 1.05; duration: 80; easing.type: Easing.OutCubic }
+            NumberAnimation { target: root; property: "opacity"; to: 0.78; duration: 90; easing.type: Easing.OutCubic }
+        }
+        ParallelAnimation {
+            NumberAnimation { target: root; property: "scale"; to: 1.0; duration: 150; easing.type: Easing.OutBack; easing.overshoot: 1.25 }
+            NumberAnimation { target: root; property: "opacity"; to: 1.0; duration: 150; easing.type: Easing.OutCubic }
+        }
+    }
+
+    function animateThen(actionFn) {
+        stateChangeAnimation.restart()
+        stateActionTimer.pending = actionFn
+        stateActionTimer.restart()
+    }
+
+    Timer {
+        id: stateActionTimer
+        property var pending
+        interval: 95
+        repeat: false
+        onTriggered: {
+            if (pending) {
+                pending()
+            }
+            pending = null
+        }
+    }
+
+    SequentialAnimation {
+        id: relayoutPulseAnimation
+        alwaysRunToEnd: true
+        ParallelAnimation {
+            NumberAnimation { target: root; property: "opacity"; to: 0.78; duration: 70; easing.type: Easing.OutCubic }
+            NumberAnimation { target: root; property: "scale"; to: 1.03; duration: 85; easing.type: Easing.OutCubic }
+        }
+        ParallelAnimation {
+            NumberAnimation { target: root; property: "opacity"; to: 1.0; duration: 160; easing.type: Easing.OutCubic }
+            NumberAnimation { target: root; property: "scale"; to: 1.0; duration: 180; easing.type: Easing.OutBack; easing.overshoot: 1.2 }
+        }
+    }
+
+    Timer {
+        id: relayoutStaggerTimer
+        interval: 0
+        repeat: false
+        onTriggered: {
+            if (!pointerArea.pressed) {
+                relayoutPulseAnimation.restart()
+            }
+        }
+    }
+
+    Component.onCompleted: {
+        root.cardReady = true
+        appearAnimation.start()
+    }
+    onLayoutEpochChanged: {
+        if (!root.cardReady || pointerArea.pressed) {
+            return
+        }
+        relayoutStaggerTimer.interval = Math.min(260, Math.max(0, root.nodeDepth * 26 + (root.staggerSeed % 9) * 14))
+        relayoutStaggerTimer.restart()
+    }
 
     background: Rectangle {
         radius: 12
@@ -92,6 +170,8 @@ Pane {
         border.width: root.isSelected ? 2 : 1
         border.color: root.isSelected
                       ? theme.selection
+                      : root.multiSelected
+                        ? theme.accent
                       : root.matchesSearch
                         ? theme.accent
                         : theme.border
@@ -107,7 +187,7 @@ Pane {
         acceptedButtons: Qt.LeftButton
         hoverEnabled: true
         preventStealing: true
-        drag.target: root
+        drag.target: root.isLocked ? null : root
         drag.axis: Drag.XAndYAxis
         drag.minimumX: 0
         drag.minimumY: 0
@@ -162,6 +242,7 @@ Pane {
         MenuItem {
             text: qsTr("Edit…")
             visible: !PromptController.trashMode
+            enabled: !root.isLocked
             onTriggered: {
                 PromptController.selectPrompt(root.nodeId)
                 root.editCurrentRequested()
@@ -189,6 +270,7 @@ Pane {
         MenuItem {
             text: qsTr("New Branch Here")
             visible: !PromptController.trashMode
+            enabled: !root.isLocked
             onTriggered: {
                 const promptId = PromptController.createBranchFromPrompt(root.nodeId)
                 if (promptId.length > 0) {
@@ -205,6 +287,21 @@ Pane {
             text: qsTr("Move to Trash")
             visible: !PromptController.trashMode
             onTriggered: root.deleteRequested(root.nodeId, root.title)
+        }
+        MenuItem {
+            text: root.isCollapsed ? qsTr("Expand Branch") : qsTr("Collapse Branch")
+            visible: !PromptController.trashMode
+            onTriggered: root.animateThen(function() { PromptGraphModel.toggleCollapsed(root.nodeId) })
+        }
+        MenuItem {
+            text: qsTr("Hide from Map")
+            visible: !PromptController.trashMode
+            onTriggered: root.animateThen(function() { PromptGraphModel.hideNode(root.nodeId) })
+        }
+        MenuItem {
+            text: root.isLocked ? qsTr("Unlock Position") : qsTr("Lock Position")
+            visible: !PromptController.trashMode
+            onTriggered: root.animateThen(function() { PromptGraphModel.toggleLockedNode(root.nodeId) })
         }
         MenuItem {
             text: qsTr("Restore from Trash")
@@ -284,6 +381,15 @@ Pane {
                 visible: root.isLinked
                 text: root.linkBroken ? qsTr("BROKEN") : qsTr("REF")
                 color: root.isSelected ? theme.selectionText : theme.accent
+                font.pixelSize: 9
+                font.bold: true
+                Layout.preferredWidth: implicitWidth
+            }
+
+            Label {
+                visible: root.isLocked
+                text: qsTr("LOCK")
+                color: root.isSelected ? theme.selectionText : theme.warning
                 font.pixelSize: 9
                 font.bold: true
                 Layout.preferredWidth: implicitWidth

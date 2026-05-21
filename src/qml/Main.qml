@@ -50,6 +50,8 @@ ApplicationWindow {
     readonly property int outerMargin: 8
     readonly property int fixedNavigatorWidth: 300
     readonly property int fixedInspectorWidth: 340
+    readonly property bool compactHeaderMenus: width < 1280
+    readonly property bool ultraCompactHeaderMenus: width < 1130
 
     function openEditorForCurrentPrompt() {
         if (PromptController.selectedIsLinkedPrompt) {
@@ -663,6 +665,7 @@ ApplicationWindow {
                             iconColor: theme.icon
                             font.pixelSize: root.toolbarMenuFontSize
                             radius: root.compactRadius
+                            visible: !root.compactHeaderMenus
                             onClicked: importToolbarMenu.open()
 
                             Menu {
@@ -684,6 +687,7 @@ ApplicationWindow {
                             iconColor: theme.icon
                             font.pixelSize: root.toolbarMenuFontSize
                             radius: root.compactRadius
+                            visible: !root.compactHeaderMenus
                             onClicked: exportToolbarMenu.open()
 
                             Menu {
@@ -706,6 +710,7 @@ ApplicationWindow {
                             iconColor: theme.icon
                             font.pixelSize: root.toolbarMenuFontSize
                             radius: root.compactRadius
+                            visible: !root.ultraCompactHeaderMenus
                             enabled: PromptController.hasSelection
                             onClicked: copyToolbarMenu.open()
 
@@ -720,6 +725,39 @@ ApplicationWindow {
                                 MenuItem { action: copyPromptPathAction }
                             }
                         
+                        }
+
+                        PromoutToolButton {
+                            id: overflowMenuButton
+                            text: qsTr("More")
+                            iconName: "navigator"
+                            iconColor: theme.icon
+                            font.pixelSize: root.toolbarMenuFontSize
+                            radius: root.compactRadius
+                            visible: root.compactHeaderMenus
+                            onClicked: overflowToolbarMenu.open()
+
+                            Menu {
+                                id: overflowToolbarMenu
+                                y: overflowMenuButton.height
+
+                                MenuItem { action: importMarkdownMergeAction }
+                                MenuItem { action: importMarkdownUnderSelectedAction }
+                                MenuItem { action: replaceWithMarkdownFolderAction }
+                                MenuItem { action: importDatabaseAction }
+                                MenuSeparator {}
+                                MenuItem { action: exportTextAction }
+                                MenuItem { action: exportMarkdownAction }
+                                MenuItem { action: exportMarkdownSubtreeAction }
+                                MenuItem { action: exportMarkdownLibraryAction }
+                                MenuItem { action: exportDatabaseAction }
+                                MenuSeparator {}
+                                MenuItem { action: copyCurrentPromptAction }
+                                MenuItem { action: copyPromptWithParentsAction }
+                                MenuItem { action: copyPromptCustomAction }
+                                MenuItem { action: copyPromptMarkdownAction }
+                                MenuItem { action: copyPromptPathAction }
+                            }
                         }
                     }
                 }

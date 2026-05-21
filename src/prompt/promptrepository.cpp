@@ -2229,7 +2229,8 @@ bool PromptRepository::replaceDatabaseWithFile(const QString &source_path, QStri
     const bool had_existing_database = QFileInfo::exists(target_path);
     if (had_existing_database && !QFile::rename(target_path, backup_path)) {
         setError(error_message, QStringLiteral("Could not create database backup before import."));
-        open(target_path, nullptr);
+        const bool reopened = open(target_path, nullptr);
+        static_cast<void>(reopened);
         return false;
     }
 
@@ -2238,7 +2239,8 @@ bool PromptRepository::replaceDatabaseWithFile(const QString &source_path, QStri
         if (had_existing_database) {
             QFile::rename(backup_path, target_path);
         }
-        open(target_path, nullptr);
+        const bool reopened = open(target_path, nullptr);
+        static_cast<void>(reopened);
         setError(error_message, QStringLiteral("Could not copy imported database file."));
         return false;
     }
@@ -2256,7 +2258,8 @@ bool PromptRepository::replaceDatabaseWithFile(const QString &source_path, QStri
         if (had_existing_database) {
             QFile::rename(backup_path, target_path);
         }
-        open(target_path, nullptr);
+        const bool reopened = open(target_path, nullptr);
+        static_cast<void>(reopened);
         setError(error_message, QStringLiteral("Imported database is not a valid Promout SQLite database: %1").arg(reopen_error));
         return false;
     }

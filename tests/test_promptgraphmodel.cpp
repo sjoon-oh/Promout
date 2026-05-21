@@ -97,6 +97,12 @@ bool outlineVisibleAt(const PromptGraphModel &model, const QString &node_id)
     const int row = rowOf(model, node_id);
     return row >= 0 && model.data(model.index(row, 0), PromptGraphModel::OutlineVisibleRole).toBool();
 }
+
+bool lockedAt(const PromptGraphModel &model, const QString &node_id)
+{
+    const int row = rowOf(model, node_id);
+    return row >= 0 && model.data(model.index(row, 0), PromptGraphModel::IsLockedRole).toBool();
+}
 } // namespace
 
 class PromptGraphModelTest final : public QObject
@@ -114,6 +120,12 @@ private Q_SLOTS:
     void collapseKeepsOverviewLayoutStable();
     void adaptiveLayoutWrapsLongSiblingLists();
     void adaptiveLayoutPrioritizesLargerRootSubtrees();
+    void supportsLayoutModeSwitching();
+    void keepsLockedNodesStableDuringAutoAlign();
+    void fallsBackFromForceLayoutWhenNodeCapExceeded();
+    void hidesAndRestoresNodes();
+    void mapFilterQuerySupportsStructuredOperators();
+    void workspaceSaveAndLoadRoundtrip();
 };
 
 void PromptGraphModelTest::filtersMatchesAcrossTitleBodyDescriptionAndTags()
@@ -370,6 +382,130 @@ void PromptGraphModelTest::adaptiveLayoutPrioritizesLargerRootSubtrees()
     const int small_root_x = nodeXAt(model, QStringLiteral("small-root"));
 
     QVERIFY(large_root_x <= small_root_x);
+}
+
+void PromptGraphModelTest::supportsLayoutModeSwitching()
+{
+    PromptGraphModel model;
+    model.setNodes(sampleNodes());
+
+    model.setLayoutMode(PromptGraphModel::LayoutGrid);
+    const int grid_x = nodeXAt(model, QStringLiteral("alpha"));
+    const int grid_y = nodeYAt(model, QStringLiteral("alpha"));
+
+    model.setLayoutMode(PromptGraphModel::LayoutForceDirected);
+    const int force_x = nodeXAt(model, QStringLiteral("alpha"));
+    const int force_y = nodeYAt(model, QStringLiteral("alpha"));
+
+    model.setLayoutMode(PromptGraphModel::LayoutHierarchical);
+    const int hierarchical_x = nodeXAt(model, QStringLiteral("alpha"));
+    const int hierarchical_y = nodeYAt(model, QStringLiteral("alpha"));
+
+    QVERIFY(grid_x >= 0 && grid_y >= 0);
+    QVERIFY(force_x >= 0 && force_y >= 0);
+    QVERIFY(hierarchical_x >= 0 && hierarchical_y >= 0);
+    QVERIFY(grid_x != force_x || grid_y != force_y);
+}
+
+void PromptGraphModelTest::keepsLockedNodesStableDuringAutoAlign()
+{
+    PromptGraphModel model;
+    model.setNodes(sampleNodes());
+
+    model.moveNode(QStringLiteral("alpha"), 920, 510);
+    model.toggleLockedNode(QStringLiteral("alpha"));
+    QVERIFY(lockedAt(model, QStringLiteral("alpha")));
+
+    const int locked_x = nodeXAt(model, QStringLiteral("alpha"));
+    const int locked_y = nodeYAt(model, QStringLiteral("alpha"));
+
+    model.autoAlign();
+
+    QCOMPARE(nodeXAt(model, QStringLiteral("alpha")), locked_x);
+    QCOMPARE(nodeYAt(model, QStringLiteral("alpha")), locked_y);
+}
+
+void PromptGraphModelTest::fallsBackFromForceLayoutWhenNodeCapExceeded()
+{
+    QVector<PromptNode> nodes;
+    nodes.push_back(makeNode(QStringLiteral("root"), QString(), QStringLiteral("Root"), QString(), QString(), QString(), 0));
+    for (int index = 0; index < 16; ++index) {
+        nodes.push_back(makeNode(QStringLiteral("n-%1").arg(index),
+                                 QStringLiteral("root"),
+                                 QStringLiteral("Node %1").arg(index),
+                                 QString(),
+                                 QString(),
+                                 QString(),
+                                 index));
+    }
+
+    PromptGraphModel model;
+    model.setNodes(nodes);
+    model.setLayoutNodeCap(8);
+    model.setPerformanceMode(false);
+    model.setLayoutMode(PromptGraphModel::LayoutForceDirected);
+
+    QCOMPARE(model.effectiveLayoutMode(), static_cast<int>(PromptGraphModel::LayoutHierarchical));
+}
+
+void PromptGraphModelTest::hidesAndRestoresNodes()
+{
+    PromptGraphModel model;
+    model.setNodes(sampleNodes());
+    QCOMPARE(model.rowCount(), 4);
+
+    model.hideNode(QStringLiteral("alpha"));
+    QCOMPARE(model.rowCount(), 3);
+    QVERIFY(!model.hiddenNodeIds().isEmpty());
+
+    model.unhideNode(QStringLiteral("alpha"));
+    QCOMPARE(model.rowCount(), 4);
+}
+
+void PromptGraphModelTest::mapFilterQuerySupportsStructuredOperators()
+{
+    PromptGraphModel model;
+    model.setNodes(sampleNodes());
+
+    model.setMapFilterQuery(QStringLiteral("tag:qt"));
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(nodeIdAt(model, 0), QStringLiteral("alpha"));
+
+    model.setMapFilterQuery(QStringLiteral("title:Research"));
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(nodeIdAt(model, 0), QStringLiteral("research"));
+
+    model.setMapFilterQuery(QStringLiteral("path:Root"));
+    QVERIFY(model.rowCount() >= 1);
+
+    model.setMapFilterQuery(QString());
+    QCOMPARE(model.rowCount(), 4);
+}
+
+void PromptGraphModelTest::workspaceSaveAndLoadRoundtrip()
+{
+    PromptGraphModel model;
+    model.setNodes(sampleNodes());
+
+    model.setLayoutMode(PromptGraphModel::LayoutGrid);
+    model.setMapFilterQuery(QStringLiteral("tag:qt"));
+    model.hideNode(QStringLiteral("debug"));
+    model.toggleLockedNode(QStringLiteral("alpha"));
+
+    const QString name = QStringLiteral("test-workspace-roundtrip");
+    QVERIFY(model.saveWorkspace(name));
+
+    model.setLayoutMode(PromptGraphModel::LayoutHierarchical);
+    model.setMapFilterQuery(QString());
+    model.unhideAllNodes();
+    model.toggleLockedNode(QStringLiteral("alpha"));
+
+    QVERIFY(model.loadWorkspace(name));
+    QCOMPARE(model.layoutMode(), static_cast<int>(PromptGraphModel::LayoutGrid));
+    QCOMPARE(model.mapFilterQuery(), QStringLiteral("tag:qt"));
+    QVERIFY(model.hiddenNodeIds().contains(QStringLiteral("debug")));
+    QVERIFY(lockedAt(model, QStringLiteral("alpha")));
+    QVERIFY(model.deleteWorkspace(name));
 }
 
 QTEST_MAIN(PromptGraphModelTest)

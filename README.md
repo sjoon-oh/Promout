@@ -229,6 +229,13 @@ Important source areas:
 
 - Improved large-library responsiveness in the Overview and Navigator paths by reducing repeated rebuild/lookups and tightening model update behavior.
 - Optimized Overview edge rendering by batching endpoint resolution and throttling repaint frequency, and added viewport-aware node visibility to reduce off-screen rendering cost.
+- Added richer Overview motion behavior: animated fit-to-selection camera movement, staged relayout choreography, selected-path edge pulse/glow, and semantic edge transition states during layout settle.
+- Added Overview layout-mode switching with presets (Explore/Structure/Rings/Grid), plus force-layout guardrails using a configurable node cap and performance toggle.
+- Added node position locking in the Overview so locked nodes stay anchored during auto-align and subsequent relayouts.
+- Added incremental relayout behavior on branch collapse/expand to preserve unaffected map regions while updating the changed subtree.
+- Added workspace snapshots for the Overview map (save/load/delete) that preserve layout mode, filters, visibility, lock/collapse state, and stored node coordinates.
+- Added shift-drag multi-select with batch map actions (hide, lock, collapse), plus direct node context actions for hide and collapse/expand.
+- Added a map-side node pane with search, hidden-node recovery, and structured map filter operators (`tag:`, `title:`, `path:`, `id:`, `linked:`, `locked:`, `hidden:`).
 - Improved revision comparison UX: Current vs Revision panes are now aligned in a synchronized side-by-side diff view with per-line added/deleted/modified highlighting.
 - Added a lightweight approximate memory usage indicator in the navigator footer for quick runtime health checks.
 - Refined search behavior to prefer FTS5 when available and use deterministic local matching fallback behavior when full-text indexing is unavailable.

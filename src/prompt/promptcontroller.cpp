@@ -456,7 +456,8 @@ void PromptController::showLibrary()
     }
     trash_mode_ = false;
     Q_EMIT trashModeChanged();
-    refreshAndSelect(QString());
+    const bool refreshed = refreshAndSelect(QString());
+    static_cast<void>(refreshed);
 }
 
 void PromptController::showTrash()
@@ -467,7 +468,8 @@ void PromptController::showTrash()
     clearTagFilter();
     trash_mode_ = true;
     Q_EMIT trashModeChanged();
-    refreshAndSelect(QString());
+    const bool refreshed = refreshAndSelect(QString());
+    static_cast<void>(refreshed);
 }
 
 void PromptController::undo()
@@ -623,6 +625,10 @@ QString PromptController::createBranchFromSelected()
     if (!hasSelection()) {
         return createRootPrompt();
     }
+    if (graph_model_ != nullptr && graph_model_->isNodeLocked(selected_prompt_id_)) {
+        reportError(QStringLiteral("Locked prompts cannot be branched."));
+        return QString();
+    }
 
     return createBranchFromPrompt(selected_prompt_id_);
 }
@@ -637,6 +643,10 @@ QString PromptController::createBranchFromPrompt(const QString &id)
     const auto parent_node = graph_model_->nodeById(id.trimmed());
     if (!parent_node.has_value()) {
         reportError(QStringLiteral("The target prompt no longer exists."));
+        return QString();
+    }
+    if (graph_model_->isNodeLocked(parent_node->id)) {
+        reportError(QStringLiteral("Locked prompts cannot be branched."));
         return QString();
     }
     if (parent_node->hasBrokenLink()) {
@@ -764,6 +774,10 @@ void PromptController::saveSelectedPrompt(const QString &title,
     const auto before = graph_model_ == nullptr ? std::optional<PromptNode>() : graph_model_->nodeById(selected_prompt_id_);
     if (!before.has_value()) {
         reportError(QStringLiteral("The selected prompt no longer exists."));
+        return;
+    }
+    if (graph_model_ != nullptr && graph_model_->isNodeLocked(selected_prompt_id_)) {
+        reportError(QStringLiteral("Locked prompts cannot be edited."));
         return;
     }
 
@@ -1072,6 +1086,10 @@ void PromptController::moveSelectedPromptUnder(const QString &new_parent_id)
         reportError(QStringLiteral("The selected or target prompt no longer exists."));
         return;
     }
+    if (graph_model_->isNodeLocked(moving_node->id)) {
+        reportError(QStringLiteral("Locked prompts cannot be moved."));
+        return;
+    }
     const QString moving_id = selected_prompt_id_;
     const QString old_parent_id = moving_node->parent_id;
     QString error_message;
@@ -1272,6 +1290,10 @@ void PromptController::movePromptInOverview(const QString &id, int x, int y)
     }
     if (id.isEmpty() || !graph_model_->nodeById(id).has_value()) {
         reportError(QStringLiteral("The prompt no longer exists."));
+        return;
+    }
+    if (graph_model_->isNodeLocked(id)) {
+        reportError(QStringLiteral("Locked prompts cannot be moved."));
         return;
     }
 
@@ -1501,7 +1523,8 @@ void PromptController::replaceLibraryWithMarkdownFolder(const QUrl &folder_url)
     QString backup_error;
     const QString backup_path = repository_->databasePath() + QStringLiteral(".before-markdown-import");
     if (!repository_->databasePath().isEmpty()) {
-        repository_->exportDatabaseToFile(backup_path, &backup_error);
+        const bool backup_ok = repository_->exportDatabaseToFile(backup_path, &backup_error);
+        static_cast<void>(backup_ok);
     }
 
     QString error_message;
@@ -1799,7 +1822,8 @@ void PromptController::renameTag(const QString &old_name, const QString &new_nam
     if (previous_filter.compare(normalizeTagFilterName(old_name), Qt::CaseInsensitive) == 0) {
         setTagFilter(normalized_new);
     }
-    refreshAndSelect(selected_prompt_id_);
+    const bool refreshed = refreshAndSelect(selected_prompt_id_);
+    static_cast<void>(refreshed);
     Q_EMIT userMessage(QStringLiteral("Renamed tag %1 to %2.").arg(old_name.trimmed(), normalized_new));
 }
 
@@ -1822,7 +1846,8 @@ void PromptController::mergeTags(const QString &source_name, const QString &targ
     if (previous_filter.compare(normalizeTagFilterName(source_name), Qt::CaseInsensitive) == 0) {
         setTagFilter(normalizeTagFilterName(target_name));
     }
-    refreshAndSelect(selected_prompt_id_);
+    const bool refreshed = refreshAndSelect(selected_prompt_id_);
+    static_cast<void>(refreshed);
     Q_EMIT userMessage(QStringLiteral("Merged tag %1 into %2.").arg(source_name.trimmed(), target_name.trimmed()));
 }
 
@@ -1844,7 +1869,8 @@ void PromptController::deleteTag(const QString &tag_name)
         setTagFilter(QString());
     }
     refreshTags();
-    refreshAndSelect(selected_prompt_id_);
+    const bool refreshed = refreshAndSelect(selected_prompt_id_);
+    static_cast<void>(refreshed);
     Q_EMIT userMessage(QStringLiteral("Deleted tag %1 from prompts.").arg(tag_name.trimmed()));
 }
 
@@ -1898,6 +1924,10 @@ void PromptController::moveSelectedPromptToRoot()
     const auto moving_node = graph_model_->nodeById(selected_prompt_id_);
     if (!moving_node.has_value()) {
         reportError(QStringLiteral("The selected prompt no longer exists."));
+        return;
+    }
+    if (graph_model_->isNodeLocked(moving_node->id)) {
+        reportError(QStringLiteral("Locked prompts cannot be moved."));
         return;
     }
     if (moving_node->parent_id.isEmpty()) {
@@ -2295,7 +2325,8 @@ bool PromptController::runUndoCommand(UndoCommand &command, bool redo)
 
     refreshCounts();
     const QString selection = redo ? command.redo_selection() : command.undo_selection();
-    refreshAndSelect(selection);
+    const bool refreshed = refreshAndSelect(selection);
+    static_cast<void>(refreshed);
     Q_EMIT userMessage(redo ? QStringLiteral("Redid %1.").arg(command.text)
                             : QStringLiteral("Undid %1.").arg(command.text));
     return true;
