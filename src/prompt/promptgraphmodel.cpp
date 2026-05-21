@@ -499,209 +499,53 @@ QHash<QString, QPoint> autoLayoutPositions(const QVector<PromptNode> &nodes,
     return positions;
 }
 
-QHash<QString, QPoint> gridLayoutPositions(const QVector<PromptNode> &nodes,
-                                           const QHash<QString, QVector<PromptNode>> &children_by_parent)
+QHash<QString, QPoint> radialLayoutPositions(const QVector<PromptNode> &nodes,
+                                             const QHash<QString, QVector<PromptNode>> &children_by_parent);
+
+QHash<QString, QPoint> normalizeLayoutPositions(const QHash<QString, QPoint> &raw_positions,
+                                                const QVector<PromptNode> &nodes,
+                                                int left_margin = kLeftMargin,
+                                                int top_margin = kTopMargin)
 {
-    QHash<QString, QPoint> positions;
-    if (nodes.isEmpty()) {
+    QHash<QString, QPoint> positions = raw_positions;
+    if (positions.isEmpty() || nodes.isEmpty()) {
         return positions;
     }
 
-    QVector<PromptNode> roots = children_by_parent.value(QString());
-    QSet<QString> root_ids;
-    for (const PromptNode &root : roots) {
-        root_ids.insert(root.id);
-    }
-
-    QVector<PromptNode> non_roots;
-    non_roots.reserve(nodes.size());
+    bool initialized = false;
+    int min_x = 0;
+    int min_y = 0;
     for (const PromptNode &node : nodes) {
-        if (!root_ids.contains(node.id)) {
-            non_roots.push_back(node);
+        const auto it = positions.constFind(node.id);
+        if (it == positions.constEnd()) {
+            continue;
+        }
+        const QPoint p = *it;
+        if (!initialized) {
+            min_x = p.x();
+            min_y = p.y();
+            initialized = true;
+        } else {
+            min_x = std::min(min_x, p.x());
+            min_y = std::min(min_y, p.y());
         }
     }
-
-    QVector<PromptNode> ordered_roots = roots;
-    QVector<PromptNode> ordered_non_roots = non_roots;
-    auto by_order = [](const PromptNode &left, const PromptNode &right) {
-        if (left.sort_order != right.sort_order) {
-            return left.sort_order < right.sort_order;
-        }
-        if (left.title != right.title) {
-            return QString::localeAwareCompare(left.title, right.title) < 0;
-        }
-        return left.id < right.id;
-    };
-    std::sort(ordered_roots.begin(), ordered_roots.end(), by_order);
-    std::sort(ordered_non_roots.begin(), ordered_non_roots.end(), by_order);
-
-    const int root_column_x = kLeftMargin;
-    for (int i = 0; i < ordered_roots.size(); ++i) {
-        positions.insert(ordered_roots.at(i).id,
-                         QPoint(root_column_x,
-                                kTopMargin + i * (kVerticalSpacing + 10)));
+    if (!initialized) {
+        return positions;
     }
 
-    QVector<PromptNode> ordered = ordered_non_roots;
-    std::sort(ordered.begin(), ordered.end(), [](const PromptNode &left, const PromptNode &right) {
-        if (left.sort_order != right.sort_order) {
-            return left.sort_order < right.sort_order;
-        }
-        if (left.title != right.title) {
-            return QString::localeAwareCompare(left.title, right.title) < 0;
-        }
-        return left.id < right.id;
-    });
-
-    const int ordered_count = std::max(1, static_cast<int>(ordered.size()));
-    const int columns = std::max(3, static_cast<int>(std::ceil(std::sqrt(static_cast<double>(ordered_count) * 1.2))));
-    const int base_x = kLeftMargin + kHorizontalSpacing;
-    for (int index = 0; index < ordered.size(); ++index) {
-        const int row = index / columns;
-        const int column = index % columns;
-        positions.insert(ordered.at(index).id,
-                         QPoint(base_x + column * kHorizontalSpacing,
-                                kTopMargin + row * (kVerticalSpacing + 12)));
+    const int translate_x = left_margin - min_x;
+    const int translate_y = top_margin - min_y;
+    for (auto it = positions.begin(); it != positions.end(); ++it) {
+        it.value().setX(it.value().x() + translate_x);
+        it.value().setY(it.value().y() + translate_y);
     }
 
     return positions;
 }
 
-QHash<QString, QPoint> layeredLayoutPositions(const QVector<PromptNode> &nodes,
-                                              const QHash<QString, QVector<PromptNode>> &children_by_parent);
-
-QHash<QString, QPoint> forceDirectedLayoutPositions(const QVector<PromptNode> &nodes,
-                                                    const QHash<QString, QVector<PromptNode>> &children_by_parent)
-{
-    QHash<QString, QPoint> seeded = layeredLayoutPositions(nodes, children_by_parent);
-    if (nodes.size() <= 2) {
-        return seeded;
-    }
-
-    struct Vec2 {
-        double x = 0.0;
-        double y = 0.0;
-    };
-
-    QVector<QString> ids;
-    ids.reserve(nodes.size());
-    for (const PromptNode &node : nodes) {
-        ids.push_back(node.id);
-    }
-
-    QHash<QString, int> index_by_id;
-    for (int i = 0; i < ids.size(); ++i) {
-        index_by_id.insert(ids.at(i), i);
-    }
-
-    QVector<Vec2> positions(ids.size());
-    QVector<Vec2> velocity(ids.size());
-    QVector<int> root_indices;
-    const QVector<PromptNode> roots = children_by_parent.value(QString());
-    QSet<QString> root_ids;
-    for (const PromptNode &root : roots) {
-        root_ids.insert(root.id);
-    }
-    for (int i = 0; i < ids.size(); ++i) {
-        const QPoint p = seeded.value(ids.at(i), QPoint(kLeftMargin, kTopMargin));
-        positions[i].x = p.x();
-        positions[i].y = p.y();
-        if (root_ids.contains(ids.at(i))) {
-            root_indices.push_back(i);
-        }
-    }
-
-    const double explore_center_x = 880.0;
-    const double explore_center_y = 540.0;
-    if (!root_indices.isEmpty()) {
-        const double radius = std::max(70.0, 24.0 * root_indices.size());
-        const double step = (2.0 * kPi) / static_cast<double>(root_indices.size());
-        for (int i = 0; i < root_indices.size(); ++i) {
-            const double angle = i * step;
-            positions[root_indices.at(i)].x = explore_center_x + radius * std::cos(angle);
-            positions[root_indices.at(i)].y = explore_center_y + radius * std::sin(angle);
-        }
-    }
-
-    QVector<QPair<int, int>> springs;
-    for (const PromptNode &node : nodes) {
-        const QVector<PromptNode> children = children_by_parent.value(node.id);
-        for (const PromptNode &child : children) {
-            const auto source = index_by_id.constFind(node.id);
-            const auto target = index_by_id.constFind(child.id);
-            if (source != index_by_id.constEnd() && target != index_by_id.constEnd()) {
-                springs.push_back({*source, *target});
-            }
-        }
-    }
-
-    const double repulsion = 46000.0;
-    const double spring_strength = 0.003;
-    const double spring_length = 235.0;
-    const double damping = 0.83;
-    const int node_count = static_cast<int>(nodes.size());
-    const int iterations = std::min(90, 30 + node_count / 4);
-
-    for (int iteration = 0; iteration < iterations; ++iteration) {
-        QVector<Vec2> force(ids.size());
-
-        for (int i = 0; i < positions.size(); ++i) {
-            for (int j = i + 1; j < positions.size(); ++j) {
-                const double dx = positions[j].x - positions[i].x;
-                const double dy = positions[j].y - positions[i].y;
-                const double dist2 = std::max(1.0, dx * dx + dy * dy);
-                const double dist = std::sqrt(dist2);
-                const double magnitude = repulsion / dist2;
-                const double fx = magnitude * (dx / dist);
-                const double fy = magnitude * (dy / dist);
-                force[i].x -= fx;
-                force[i].y -= fy;
-                force[j].x += fx;
-                force[j].y += fy;
-            }
-        }
-
-        for (const QPair<int, int> &spring : springs) {
-            const int source = spring.first;
-            const int target = spring.second;
-            const double dx = positions[target].x - positions[source].x;
-            const double dy = positions[target].y - positions[source].y;
-            const double dist = std::max(1.0, std::sqrt(dx * dx + dy * dy));
-            const double delta = dist - spring_length;
-            const double magnitude = spring_strength * delta;
-            const double fx = magnitude * (dx / dist);
-            const double fy = magnitude * (dy / dist);
-            force[source].x += fx;
-            force[source].y += fy;
-            force[target].x -= fx;
-            force[target].y -= fy;
-        }
-
-        for (const int root_index : root_indices) {
-            const double dx = explore_center_x - positions[root_index].x;
-            const double dy = explore_center_y - positions[root_index].y;
-            force[root_index].x += dx * 0.0022;
-            force[root_index].y += dy * 0.0022;
-        }
-
-        for (int i = 0; i < positions.size(); ++i) {
-            velocity[i].x = (velocity[i].x + force[i].x) * damping;
-            velocity[i].y = (velocity[i].y + force[i].y) * damping;
-            positions[i].x = std::max(0.0, positions[i].x + velocity[i].x);
-            positions[i].y = std::max(0.0, positions[i].y + velocity[i].y);
-        }
-    }
-
-    QHash<QString, QPoint> result;
-    for (int i = 0; i < ids.size(); ++i) {
-        result.insert(ids.at(i), QPoint(static_cast<int>(std::round(positions[i].x)),
-                                        static_cast<int>(std::round(positions[i].y))));
-    }
-    return result;
-}
-
-QHash<QString, QPoint> layeredLayoutPositions(const QVector<PromptNode> &nodes,
-                                              const QHash<QString, QVector<PromptNode>> &children_by_parent)
+QHash<QString, QPoint> radialLayoutPositions(const QVector<PromptNode> &nodes,
+                                             const QHash<QString, QVector<PromptNode>> &children_by_parent)
 {
     QHash<QString, QPoint> positions;
     if (nodes.isEmpty()) {
@@ -714,92 +558,227 @@ QHash<QString, QPoint> layeredLayoutPositions(const QVector<PromptNode> &nodes,
         node_by_id.insert(node.id, node);
     }
 
-    QHash<QString, int> depth_by_id;
-    std::function<int(const QString &, QSet<QString> &)> depth_for = [&](const QString &id, QSet<QString> &visiting) -> int {
-        const auto cached = depth_by_id.constFind(id);
-        if (cached != depth_by_id.constEnd()) {
-            return *cached;
-        }
-        if (visiting.contains(id)) {
-            depth_by_id.insert(id, 0);
-            return 0;
-        }
-        visiting.insert(id);
-        const PromptNode node = node_by_id.value(id);
-        int depth = 0;
-        if (!node.parent_id.isEmpty() && node_by_id.contains(node.parent_id)) {
-            depth = depth_for(node.parent_id, visiting) + 1;
-        }
-        depth_by_id.insert(id, depth);
-        visiting.remove(id);
-        return depth;
-    };
-
-    int max_depth = 0;
-    for (const PromptNode &node : nodes) {
-        QSet<QString> visiting;
-        const int depth = depth_for(node.id, visiting);
-        max_depth = std::max(max_depth, depth);
-    }
-
-    QVector<QVector<PromptNode>> layers(max_depth + 1);
-    for (const PromptNode &node : nodes) {
-        layers[depth_by_id.value(node.id, 0)].push_back(node);
-    }
-
-    auto node_order = [](const PromptNode &left, const PromptNode &right) {
-        if (left.sort_order != right.sort_order) {
-            return left.sort_order < right.sort_order;
-        }
-        if (left.title != right.title) {
-            return QString::localeAwareCompare(left.title, right.title) < 0;
-        }
-        return left.id < right.id;
-    };
-
-    for (QVector<PromptNode> &layer : layers) {
-        std::sort(layer.begin(), layer.end(), node_order);
-    }
-
-    QHash<QString, int> order_index_by_id;
-    for (int depth = 1; depth < layers.size(); ++depth) {
-        order_index_by_id.clear();
-        const QVector<PromptNode> &prev = layers.at(depth - 1);
-        for (int i = 0; i < prev.size(); ++i) {
-            order_index_by_id.insert(prev.at(i).id, i);
-        }
-
-        std::stable_sort(layers[depth].begin(), layers[depth].end(), [&](const PromptNode &left, const PromptNode &right) {
-            const int left_parent_order = order_index_by_id.value(left.parent_id, std::numeric_limits<int>::max() / 2);
-            const int right_parent_order = order_index_by_id.value(right.parent_id, std::numeric_limits<int>::max() / 2);
-            if (left_parent_order != right_parent_order) {
-                return left_parent_order < right_parent_order;
+    auto orderedChildren = [&](const QString &parent_id) {
+        QVector<PromptNode> children = children_by_parent.value(parent_id);
+        std::sort(children.begin(), children.end(), [](const PromptNode &left, const PromptNode &right) {
+            if (left.sort_order != right.sort_order) {
+                return left.sort_order < right.sort_order;
             }
-            return node_order(left, right);
+            if (left.title != right.title) {
+                return QString::localeAwareCompare(left.title, right.title) < 0;
+            }
+            return left.id < right.id;
+        });
+        return children;
+    };
+
+    QVector<PromptNode> roots = orderedChildren(QString());
+    if (roots.isEmpty()) {
+        roots = nodes;
+        std::sort(roots.begin(), roots.end(), [](const PromptNode &left, const PromptNode &right) {
+            if (left.sort_order != right.sort_order) {
+                return left.sort_order < right.sort_order;
+            }
+            if (left.title != right.title) {
+                return QString::localeAwareCompare(left.title, right.title) < 0;
+            }
+            return left.id < right.id;
         });
     }
 
-    int max_layer_size = 1;
-    for (const QVector<PromptNode> &layer : layers) {
-        max_layer_size = std::max(max_layer_size, static_cast<int>(layer.size()));
+    QHash<QString, int> depth_by_id;
+    QVector<QString> queue;
+    for (const PromptNode &root : roots) {
+        if (!depth_by_id.contains(root.id)) {
+            depth_by_id.insert(root.id, 0);
+            queue.push_back(root.id);
+        }
+    }
+    for (int cursor = 0; cursor < queue.size(); ++cursor) {
+        const QString current = queue.at(cursor);
+        const int d = depth_by_id.value(current, 0);
+        const QVector<PromptNode> children = orderedChildren(current);
+        for (const PromptNode &child : children) {
+            if (!depth_by_id.contains(child.id)) {
+                depth_by_id.insert(child.id, d + 1);
+                queue.push_back(child.id);
+            }
+        }
+    }
+    for (const PromptNode &node : nodes) {
+        if (!depth_by_id.contains(node.id)) {
+            depth_by_id.insert(node.id, 1);
+        }
     }
 
-    const double center_x = static_cast<double>(kLeftMargin) + max_layer_size * kHorizontalSpacing * 0.5;
-    for (int depth = 0; depth < layers.size(); ++depth) {
-        const QVector<PromptNode> &layer = layers.at(depth);
-        if (layer.isEmpty()) {
+    struct TreeStats {
+        int leaf_count = 1;
+        int max_depth = 0;
+    };
+    QHash<QString, TreeStats> stats_by_id;
+    std::function<TreeStats(const QString &, QSet<QString> &, int)> computeTreeStats = [&](const QString &id,
+                                                                                           QSet<QString> &visiting,
+                                                                                           int depth) -> TreeStats {
+        const auto cached = stats_by_id.constFind(id);
+        if (cached != stats_by_id.constEnd()) {
+            return *cached;
+        }
+        if (visiting.contains(id)) {
+            return TreeStats{1, depth};
+        }
+        visiting.insert(id);
+        const QVector<PromptNode> children = orderedChildren(id);
+        if (children.isEmpty()) {
+            visiting.remove(id);
+            const TreeStats leaf_stats{1, depth};
+            stats_by_id.insert(id, leaf_stats);
+            return leaf_stats;
+        }
+
+        int leaf_sum = 0;
+        int depth_max = depth;
+        for (const PromptNode &child : children) {
+            const TreeStats child_stats = computeTreeStats(child.id, visiting, depth + 1);
+            leaf_sum += std::max(1, child_stats.leaf_count);
+            depth_max = std::max(depth_max, child_stats.max_depth);
+        }
+        visiting.remove(id);
+        const TreeStats stats{std::max(1, leaf_sum), depth_max};
+        stats_by_id.insert(id, stats);
+        return stats;
+    };
+    for (const PromptNode &root : roots) {
+        QSet<QString> visiting;
+        computeTreeStats(root.id, visiting, 0);
+    }
+
+    QHash<QString, double> angle_by_id;
+    const double two_pi = 2.0 * kPi;
+    const double base_angle = -kPi / 2.0;
+
+    std::function<void(const QString &, double, double)> assignAngles = [&](const QString &id, double start_angle, double end_angle) {
+        const QVector<PromptNode> children = orderedChildren(id);
+        if (children.isEmpty()) {
+            angle_by_id.insert(id, (start_angle + end_angle) * 0.5);
+            return;
+        }
+
+        int total_weight = 0;
+        for (const PromptNode &child : children) {
+            total_weight += std::max(1, stats_by_id.value(child.id, TreeStats{1, 0}).leaf_count);
+        }
+
+        double cursor = start_angle;
+        const double span = end_angle - start_angle;
+        double weighted_sum = 0.0;
+        int weighted_count = 0;
+        for (const PromptNode &child : children) {
+            const int weight = std::max(1, stats_by_id.value(child.id, TreeStats{1, 0}).leaf_count);
+            const double child_span = span * (static_cast<double>(weight) / std::max(1, total_weight));
+            const double child_start = cursor;
+            const double child_end = cursor + child_span;
+            assignAngles(child.id, child_start, child_end);
+            weighted_sum += angle_by_id.value(child.id, (child_start + child_end) * 0.5) * weight;
+            weighted_count += weight;
+            cursor = child_end;
+        }
+        angle_by_id.insert(id, weighted_count > 0 ? (weighted_sum / weighted_count) : ((start_angle + end_angle) * 0.5));
+    };
+
+    int total_root_weight = 0;
+    for (const PromptNode &root : roots) {
+        total_root_weight += std::max(1, stats_by_id.value(root.id, TreeStats{1, 0}).leaf_count);
+    }
+    double root_cursor = base_angle;
+    for (const PromptNode &root : roots) {
+        const int root_weight = std::max(1, stats_by_id.value(root.id, TreeStats{1, 0}).leaf_count);
+        const double root_span = two_pi * (static_cast<double>(root_weight) / std::max(1, total_root_weight));
+        assignAngles(root.id, root_cursor, root_cursor + root_span);
+        root_cursor += root_span;
+    }
+
+    int max_depth = 0;
+    QHash<int, int> count_by_depth;
+    for (auto it = depth_by_id.constBegin(); it != depth_by_id.constEnd(); ++it) {
+        const int d = std::max(0, it.value());
+        max_depth = std::max(max_depth, d);
+        count_by_depth.insert(d, count_by_depth.value(d, 0) + 1);
+    }
+
+    QHash<int, double> radius_by_depth;
+    const double min_angular_gap = std::atan2(kNodeWidth * 0.95, std::max(1, kNodeHeight));
+    const double min_ring_step = 125.0;
+    const double max_ring_step = 260.0;
+    const double root_radius = roots.size() <= 1
+        ? 0.0
+        : std::clamp((roots.size() * kNodeWidth * 0.35) / (2.0 * kPi), 80.0, 220.0);
+    radius_by_depth.insert(0, root_radius);
+    for (int d = 1; d <= max_depth; ++d) {
+        const int count = std::max(1, count_by_depth.value(d, 1));
+        const double required_by_circumference = (count * kNodeWidth * 1.20) / (2.0 * kPi);
+        const double required_by_angle = (kNodeWidth * 1.08) / (2.0 * std::max(0.15, std::sin(min_angular_gap * 0.5)));
+        const double required = std::max(required_by_circumference, required_by_angle);
+        const double previous = radius_by_depth.value(d - 1, root_radius);
+        const double stepped = previous + std::clamp(required - previous, min_ring_step, max_ring_step);
+        radius_by_depth.insert(d, std::max(required, stepped));
+    }
+
+    // Ring-level angular de-crowding by preserving order and enforcing arc gaps.
+    QHash<int, QVector<QString>> ids_by_depth;
+    for (const PromptNode &node : nodes) {
+        ids_by_depth[depth_by_id.value(node.id, 0)].push_back(node.id);
+    }
+    for (int d = 1; d <= max_depth; ++d) {
+        QVector<QString> ids = ids_by_depth.value(d);
+        if (ids.size() < 2) {
             continue;
         }
-        const double span = (layer.size() - 1) * kHorizontalSpacing;
-        const double left = center_x - span * 0.5;
-        for (int i = 0; i < layer.size(); ++i) {
-            const int x = static_cast<int>(std::round(left + i * kHorizontalSpacing));
-            const int y = kTopMargin + static_cast<int>(std::round(depth * (kVerticalSpacing * 1.1)));
-            positions.insert(layer.at(i).id, QPoint(std::max(0, x), std::max(0, y)));
+        std::sort(ids.begin(), ids.end(), [&](const QString &a, const QString &b) {
+            return angle_by_id.value(a, 0.0) < angle_by_id.value(b, 0.0);
+        });
+
+        const double radius = std::max(1.0, radius_by_depth.value(d, root_radius + d * min_ring_step));
+        const double min_gap = std::clamp((kNodeWidth * 1.06) / radius, 0.08, 0.98);
+        QVector<double> angles;
+        angles.reserve(ids.size());
+        for (const QString &id : ids) {
+            angles.push_back(angle_by_id.value(id, 0.0));
+        }
+
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int i = 1; i < angles.size(); ++i) {
+                if (angles[i] - angles[i - 1] < min_gap) {
+                    angles[i] = angles[i - 1] + min_gap;
+                }
+            }
+            for (int i = angles.size() - 2; i >= 0; --i) {
+                if (angles[i + 1] - angles[i] < min_gap) {
+                    angles[i] = angles[i + 1] - min_gap;
+                }
+            }
+            const double mean_shift = (angles.front() + angles.back()) * 0.5;
+            const double target_mean = (angle_by_id.value(ids.front(), 0.0) + angle_by_id.value(ids.back(), 0.0)) * 0.5;
+            const double shift = target_mean - mean_shift;
+            for (double &a : angles) {
+                a += shift;
+            }
+        }
+
+        for (int i = 0; i < ids.size(); ++i) {
+            angle_by_id.insert(ids.at(i), angles.at(i));
         }
     }
 
-    return positions;
+    for (const PromptNode &node : nodes) {
+        const int depth = std::max(0, depth_by_id.value(node.id, 0));
+        const double angle = angle_by_id.value(node.id, base_angle);
+        const double radius = radius_by_depth.value(depth, root_radius);
+        const int x = static_cast<int>(std::round(radius * std::cos(angle)));
+        const int y = static_cast<int>(std::round(radius * std::sin(angle)));
+        positions.insert(node.id, QPoint(x, y));
+    }
+
+    return normalizeLayoutPositions(positions, nodes);
 }
 } // namespace
 
@@ -1182,25 +1161,8 @@ int PromptGraphModel::layoutMode() const
 
 void PromptGraphModel::setLayoutMode(int layout_mode)
 {
-    int normalized = LayoutHierarchical;
-    switch (layout_mode) {
-    case 0:
-        normalized = LayoutForceDirected;
-        break;
-    case 2:
-        normalized = LayoutGrid;
-        break;
-    case 3:
-        normalized = LayoutHierarchical;
-        break;
-    case 1:
-        // Legacy "Rings" mode: map to Explore.
-        normalized = LayoutForceDirected;
-        break;
-    default:
-        normalized = LayoutHierarchical;
-        break;
-    }
+    Q_UNUSED(layout_mode);
+    const int normalized = LayoutRadial;
     if (layout_mode_ == normalized) {
         return;
     }
@@ -1219,9 +1181,6 @@ void PromptGraphModel::setLayoutMode(int layout_mode)
 
 int PromptGraphModel::effectiveLayoutMode() const
 {
-    if (!performance_mode_ && nodes_.size() > layout_node_cap_ && layout_mode_ == LayoutForceDirected) {
-        return LayoutHierarchical;
-    }
     return layout_mode_;
 }
 
@@ -1551,23 +1510,8 @@ void PromptGraphModel::autoAlign()
 
 void PromptGraphModel::setLayoutPreset(int preset)
 {
-    switch (preset) {
-    case PresetExplore:
-        setPerformanceMode(false);
-        setLayoutMode(LayoutForceDirected);
-        break;
-    case PresetStructure:
-        setPerformanceMode(false);
-        setLayoutMode(LayoutHierarchical);
-        break;
-    case PresetOverview:
-        setPerformanceMode(true);
-        setLayoutMode(LayoutGrid);
-        break;
-    default:
-        setLayoutMode(LayoutHierarchical);
-        break;
-    }
+    Q_UNUSED(preset);
+    setLayoutMode(LayoutRadial);
 }
 
 bool PromptGraphModel::saveWorkspace(const QString &name)
@@ -1648,8 +1592,7 @@ bool PromptGraphModel::loadWorkspace(const QString &name)
         return false;
     }
     const QJsonObject workspace = doc.object();
-
-    layout_mode_ = workspace.value(QStringLiteral("layoutMode")).toInt(LayoutHierarchical);
+    layout_mode_ = LayoutRadial;
     performance_mode_ = workspace.value(QStringLiteral("performanceMode")).toBool(false);
     layout_node_cap_ = std::max(80, workspace.value(QStringLiteral("layoutNodeCap")).toInt(layout_node_cap_));
     map_filter_query_ = workspace.value(QStringLiteral("mapFilterQuery")).toString().simplified();
@@ -2147,19 +2090,7 @@ QString PromptGraphModel::promptPathForNode(const QString &id) const
 
 void PromptGraphModel::rebuildAutomaticPositionsForCurrentLayout()
 {
-    const int effective_mode = effectiveLayoutMode();
-    switch (effective_mode) {
-    case LayoutForceDirected:
-        automatic_positions_ = forceDirectedLayoutPositions(nodes_, children_by_parent_);
-        break;
-    case LayoutGrid:
-        automatic_positions_ = gridLayoutPositions(nodes_, children_by_parent_);
-        break;
-    case LayoutHierarchical:
-    default:
-        automatic_positions_ = layeredLayoutPositions(nodes_, children_by_parent_);
-        break;
-    }
+    automatic_positions_ = radialLayoutPositions(nodes_, children_by_parent_);
 
     for (const PromptNode &node : nodes_) {
         if (!locked_ids_.contains(node.id)) {

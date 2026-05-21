@@ -70,9 +70,7 @@ public:
     Q_ENUM(SearchMode)
 
     enum LayoutMode {
-        LayoutForceDirected = 0,
-        LayoutGrid = 2,
-        LayoutHierarchical = 3
+        LayoutRadial = 0
     };
     Q_ENUM(LayoutMode)
 
@@ -222,7 +220,7 @@ private:
     QString tag_filter_;
     QString tag_filter_key_;
     int search_mode_ = SearchMatchesWithAncestors;
-    int layout_mode_ = LayoutHierarchical;
+    int layout_mode_ = LayoutRadial;
     bool performance_mode_ = false;
     int layout_node_cap_ = 280;
     QString map_filter_query_;

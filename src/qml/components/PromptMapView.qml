@@ -48,11 +48,7 @@ Pane {
     readonly property bool bottomSingleFabMode: width < 980
     readonly property bool compactBottomActions: width < 1080
     readonly property int actionTargetCount: batchSelectionCount > 0 ? batchSelectionCount : (PromptController.selectedPromptId.length > 0 ? 1 : 0)
-    readonly property string activeAlignmentName: {
-        if (PromptGraphModel.layoutMode === 0) return qsTr("Explore")
-        if (PromptGraphModel.layoutMode === 2) return qsTr("Grid")
-        return qsTr("Structure")
-    }
+    readonly property string activeAlignmentName: qsTr("Radial")
     readonly property string alignmentButtonText: alignmentIsManual ? qsTr("Manual") : activeAlignmentName
     Component.onCompleted: refreshNodePanes()
 
@@ -1055,16 +1051,8 @@ Pane {
                 }
 
                 MenuItem {
-                    text: qsTr("Explore")
+                    text: qsTr("Radial")
                     onTriggered: alignmentMenu.applyLayout(function() { PromptGraphModel.layoutMode = 0 })
-                }
-                MenuItem {
-                    text: qsTr("Structure")
-                    onTriggered: alignmentMenu.applyLayout(function() { PromptGraphModel.layoutMode = 3 })
-                }
-                MenuItem {
-                    text: qsTr("Grid")
-                    onTriggered: alignmentMenu.applyLayout(function() { PromptGraphModel.layoutMode = 2 })
                 }
             }
 
@@ -1235,16 +1223,8 @@ Pane {
                 }
                 MenuSeparator {}
                 MenuItem {
-                    text: qsTr("Explore")
+                    text: qsTr("Radial")
                     onTriggered: alignmentMenu.applyLayout(function() { PromptGraphModel.layoutMode = 0 })
-                }
-                MenuItem {
-                    text: qsTr("Structure")
-                    onTriggered: alignmentMenu.applyLayout(function() { PromptGraphModel.layoutMode = 3 })
-                }
-                MenuItem {
-                    text: qsTr("Grid")
-                    onTriggered: alignmentMenu.applyLayout(function() { PromptGraphModel.layoutMode = 2 })
                 }
                 MenuItem {
                     text: PromptGraphModel.performanceMode ? qsTr("Perf On") : qsTr("Perf Off")
