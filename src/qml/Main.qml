@@ -50,6 +50,7 @@ ApplicationWindow {
     readonly property int outerMargin: 8
     readonly property int fixedNavigatorWidth: 300
     readonly property int fixedInspectorWidth: 340
+    readonly property bool headerSingleMenuMode: width < 1220
     readonly property bool compactHeaderMenus: width < 1280
     readonly property bool ultraCompactHeaderMenus: width < 1130
 
@@ -620,6 +621,7 @@ ApplicationWindow {
                             iconColor: theme.icon
                             font.pixelSize: root.toolbarMenuFontSize
                             radius: root.compactRadius
+                            visible: !root.headerSingleMenuMode
                             enabled: !editPromptPopup.visible
                             onClicked: root.openCommandPalette()
                         }
@@ -631,6 +633,7 @@ ApplicationWindow {
                             iconColor: theme.icon
                             font.pixelSize: root.toolbarMenuFontSize
                             radius: root.compactRadius
+                            visible: !root.headerSingleMenuMode
                             onClicked: promptToolbarMenu.open()
 
                             Menu {
@@ -665,7 +668,7 @@ ApplicationWindow {
                             iconColor: theme.icon
                             font.pixelSize: root.toolbarMenuFontSize
                             radius: root.compactRadius
-                            visible: !root.compactHeaderMenus
+                            visible: !root.headerSingleMenuMode && !root.compactHeaderMenus
                             onClicked: importToolbarMenu.open()
 
                             Menu {
@@ -687,7 +690,7 @@ ApplicationWindow {
                             iconColor: theme.icon
                             font.pixelSize: root.toolbarMenuFontSize
                             radius: root.compactRadius
-                            visible: !root.compactHeaderMenus
+                            visible: !root.headerSingleMenuMode && !root.compactHeaderMenus
                             onClicked: exportToolbarMenu.open()
 
                             Menu {
@@ -710,7 +713,7 @@ ApplicationWindow {
                             iconColor: theme.icon
                             font.pixelSize: root.toolbarMenuFontSize
                             radius: root.compactRadius
-                            visible: !root.ultraCompactHeaderMenus
+                            visible: !root.headerSingleMenuMode && !root.ultraCompactHeaderMenus
                             enabled: PromptController.hasSelection
                             onClicked: copyToolbarMenu.open()
 
@@ -734,13 +737,58 @@ ApplicationWindow {
                             iconColor: theme.icon
                             font.pixelSize: root.toolbarMenuFontSize
                             radius: root.compactRadius
-                            visible: root.compactHeaderMenus
+                            visible: !root.headerSingleMenuMode && root.compactHeaderMenus
                             onClicked: overflowToolbarMenu.open()
 
                             Menu {
                                 id: overflowToolbarMenu
                                 y: overflowMenuButton.height
 
+                                MenuItem { action: importMarkdownMergeAction }
+                                MenuItem { action: importMarkdownUnderSelectedAction }
+                                MenuItem { action: replaceWithMarkdownFolderAction }
+                                MenuItem { action: importDatabaseAction }
+                                MenuSeparator {}
+                                MenuItem { action: exportTextAction }
+                                MenuItem { action: exportMarkdownAction }
+                                MenuItem { action: exportMarkdownSubtreeAction }
+                                MenuItem { action: exportMarkdownLibraryAction }
+                                MenuItem { action: exportDatabaseAction }
+                                MenuSeparator {}
+                                MenuItem { action: copyCurrentPromptAction }
+                                MenuItem { action: copyPromptWithParentsAction }
+                                MenuItem { action: copyPromptCustomAction }
+                                MenuItem { action: copyPromptMarkdownAction }
+                                MenuItem { action: copyPromptPathAction }
+                            }
+                        }
+
+                        PromoutToolButton {
+                            id: headerHamburgerButton
+                            visible: root.headerSingleMenuMode
+                            text: qsTr("Menu")
+                            iconName: "navigator"
+                            iconColor: theme.icon
+                            font.pixelSize: root.toolbarMenuFontSize
+                            radius: root.compactRadius
+                            onClicked: headerHamburgerMenu.open()
+
+                            Menu {
+                                id: headerHamburgerMenu
+                                y: headerHamburgerButton.height
+
+                                MenuItem { action: openCommandPaletteAction }
+                                MenuSeparator {}
+                                MenuItem { action: showLibraryAction }
+                                MenuItem { action: showTrashAction }
+                                MenuItem { action: newRootPromptAction }
+                                MenuItem { action: newBranchPromptAction }
+                                MenuItem { action: editSelectedPromptAction }
+                                MenuItem { action: duplicatePromptAction }
+                                MenuItem { action: deletePromptAction }
+                                MenuItem { action: restorePromptAction }
+                                MenuItem { action: permanentlyDeletePromptAction }
+                                MenuSeparator {}
                                 MenuItem { action: importMarkdownMergeAction }
                                 MenuItem { action: importMarkdownUnderSelectedAction }
                                 MenuItem { action: replaceWithMarkdownFolderAction }

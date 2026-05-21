@@ -45,6 +45,7 @@ Pane {
     property var hiddenNodeList: []
     property bool showNodePane: false
     property int batchSelectionCount: 0
+    readonly property bool bottomSingleFabMode: width < 980
     readonly property bool compactBottomActions: width < 1080
     readonly property int actionTargetCount: batchSelectionCount > 0 ? batchSelectionCount : (PromptController.selectedPromptId.length > 0 ? 1 : 0)
     readonly property string activeAlignmentName: {
@@ -971,6 +972,7 @@ Pane {
 
             PromoutToolButton {
                 id: newRootButton
+                visible: !root.bottomSingleFabMode
                 text: qsTr("Root")
                 iconName: "plus"
                 iconColor: theme.icon
@@ -996,6 +998,7 @@ Pane {
 
             PromoutToolButton {
                 id: newBranchButton
+                visible: !root.bottomSingleFabMode
                 text: qsTr("Branch")
                 iconName: "branch"
                 iconColor: theme.icon
@@ -1021,6 +1024,7 @@ Pane {
 
             PromoutToolButton {
                 id: alignmentMenuButton
+                visible: !root.bottomSingleFabMode
                 text: root.alignmentButtonText
                 iconName: "align"
                 iconColor: theme.icon
@@ -1066,6 +1070,7 @@ Pane {
 
             PromoutToolButton {
                 id: perfToggleButton
+                visible: !root.bottomSingleFabMode
                 text: PromptGraphModel.performanceMode ? qsTr("Perf On") : qsTr("Perf Off")
                 iconName: "stats"
                 iconColor: theme.icon
@@ -1087,7 +1092,7 @@ Pane {
 
             PromoutToolButton {
                 id: batchHideButton
-                visible: !root.compactBottomActions
+                visible: !root.bottomSingleFabMode && !root.compactBottomActions
                 text: root.allActionTargetsHidden() ? qsTr("Unhide") : qsTr("Hide")
                 iconName: "preview"
                 iconColor: theme.icon
@@ -1121,7 +1126,7 @@ Pane {
 
             PromoutToolButton {
                 id: batchLockButton
-                visible: !root.compactBottomActions
+                visible: !root.bottomSingleFabMode && !root.compactBottomActions
                 text: root.allActionTargetsLocked() ? qsTr("Unlock") : qsTr("Lock")
                 iconName: "link"
                 iconColor: theme.icon
@@ -1146,6 +1151,7 @@ Pane {
 
             PromoutToolButton {
                 id: nodesPaneToggleButton
+                visible: !root.bottomSingleFabMode
                 text: root.showNodePane ? qsTr("Nodes On") : qsTr("Nodes")
                 iconName: "navigator"
                 iconColor: theme.icon
@@ -1164,7 +1170,7 @@ Pane {
 
             PromoutToolButton {
                 id: bottomMoreButton
-                visible: root.compactBottomActions
+                visible: !root.bottomSingleFabMode && root.compactBottomActions
                 text: qsTr("More")
                 iconName: "navigator"
                 iconColor: theme.icon
@@ -1177,6 +1183,113 @@ Pane {
                     color: bottomMoreButton.down || bottomMoreButton.hovered ? theme.hover : theme.card
                     border.width: 1
                     border.color: theme.border
+                }
+            }
+
+            PromoutToolButton {
+                id: bottomFabButton
+                visible: root.bottomSingleFabMode
+                text: qsTr("Actions")
+                iconName: "plus"
+                iconColor: theme.icon
+                iconSize: 14
+                font.pixelSize: 12
+                onClicked: bottomFabMenu.open()
+
+                background: Rectangle {
+                    radius: 9
+                    color: bottomFabButton.down || bottomFabButton.hovered ? theme.hover : theme.card
+                    border.width: 1
+                    border.color: theme.border
+                }
+            }
+
+            Menu {
+                id: bottomFabMenu
+                y: overviewActionBar.y
+                x: bottomFabButton.x + bottomFabButton.width + 8
+
+                MenuItem {
+                    text: qsTr("Root")
+                    enabled: !PromptController.trashMode
+                    onTriggered: {
+                        const promptId = PromptController.createRootPrompt()
+                        if (promptId.length === 0) {
+                            return
+                        }
+                        edgeCanvas.requestPaint()
+                        root.editCurrentRequested()
+                    }
+                }
+                MenuItem {
+                    text: qsTr("Branch")
+                    enabled: PromptController.hasSelection && !PromptController.trashMode
+                    onTriggered: {
+                        const promptId = PromptController.createBranchFromSelected()
+                        if (promptId.length === 0) {
+                            return
+                        }
+                        edgeCanvas.requestPaint()
+                        root.editCurrentRequested()
+                    }
+                }
+                MenuSeparator {}
+                MenuItem {
+                    text: qsTr("Explore")
+                    onTriggered: alignmentMenu.applyLayout(function() { PromptGraphModel.layoutMode = 0 })
+                }
+                MenuItem {
+                    text: qsTr("Structure")
+                    onTriggered: alignmentMenu.applyLayout(function() { PromptGraphModel.layoutMode = 3 })
+                }
+                MenuItem {
+                    text: qsTr("Grid")
+                    onTriggered: alignmentMenu.applyLayout(function() { PromptGraphModel.layoutMode = 2 })
+                }
+                MenuItem {
+                    text: PromptGraphModel.performanceMode ? qsTr("Perf On") : qsTr("Perf Off")
+                    onTriggered: {
+                        PromptGraphModel.performanceMode = !PromptGraphModel.performanceMode
+                        root.pendingAutoFit = root.autoFitAfterLayout
+                    }
+                }
+                MenuSeparator {}
+                MenuItem {
+                    text: root.allActionTargetsHidden() ? qsTr("Unhide") : qsTr("Hide")
+                    enabled: root.actionTargetCount > 0 && !PromptController.trashMode
+                    onTriggered: {
+                        const ids = root.actionTargetIds()
+                        if (ids.length === 0) {
+                            return
+                        }
+                        if (root.allActionTargetsHidden()) {
+                            for (let i = 0; i < ids.length; ++i) {
+                                PromptGraphModel.unhideNode(ids[i])
+                            }
+                        } else {
+                            root.captureGhostCards()
+                            root.markLayoutMotion()
+                            PromptGraphModel.hideNodes(ids)
+                        }
+                        root.clearBatchSelection()
+                    }
+                }
+                MenuItem {
+                    text: root.allActionTargetsLocked() ? qsTr("Unlock") : qsTr("Lock")
+                    enabled: root.actionTargetCount > 0 && !PromptController.trashMode
+                    onTriggered: {
+                        const ids = root.actionTargetIds()
+                        root.markLayoutMotion()
+                        for (let i = 0; i < ids.length; ++i) {
+                            PromptGraphModel.toggleLockedNode(ids[i])
+                        }
+                    }
+                }
+                MenuSeparator {}
+                MenuItem {
+                    text: root.showNodePane ? qsTr("Nodes Off") : qsTr("Nodes On")
+                    enabled: !PromptController.trashMode
+                    onTriggered: root.showNodePane = !root.showNodePane
                 }
             }
 
