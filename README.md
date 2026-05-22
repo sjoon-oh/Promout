@@ -16,6 +16,7 @@ Current features include:
 - Persisted graph node positions with adaptive auto-align that wraps long sibling/root lists across the canvas.
 - Modal child-window prompt editor for title, tags, description, and body.
 - Prompt revision history for meaningful edits, with old-revision viewing and restore support.
+- Library intelligence panel in the inspector: global library size stats, popular prompts (click to focus), per-root tree breakdown, and weekly usage timeline based on local copy events.
 - Markdown-style prompt preview in the inspector.
 - Current-prompt and root-to-current text statistics.
 - Clipboard actions for current prompt, rendered root-to-current chain, selected chain parts, Markdown, and prompt path.
@@ -161,7 +162,7 @@ Database import replaces the current local database file, so export a backup fir
 
 ## Database schema and migrations
 
-Promout uses ordered SQLite migrations instead of ad-hoc table/column creation. The current schema target is version `8`, tracked in the `app_metadata` table using the `schema_version` key. Applied migrations are also recorded in `schema_migrations`.
+Promout uses ordered SQLite migrations instead of ad-hoc table/column creation. The current schema target is version `10`, tracked in the `app_metadata` table using the `schema_version` key. Applied migrations are also recorded in `schema_migrations`.
 
 Schema versions:
 
@@ -175,6 +176,8 @@ Schema versions:
 | 6 | Adds optional SQLite FTS5 full-text indexing for active prompts, with SQL fallback when FTS5 is unavailable. |
 | 7 | Adds normalized `tags` and `prompt_tags` tables while keeping the legacy `prompt_nodes.tags` cache for Markdown/QML/FTS compatibility. |
 | 8 | Adds `prompt_links` for true prompt reference/alias nodes that point to original prompts without duplicating body content. |
+| 9 | Adds `prompt_usage_events` for local usage analytics (copy counts, copied character/token estimates, timeline aggregation). |
+| 10 | Adds persisted analytics rollups (`prompt_usage_daily`, `prompt_usage_totals`) for faster inspector metrics and timeline queries. |
 
 The v7 tag migration parses old comma-separated prompt tags into normalized `tags` and `prompt_tags` rows. The `prompt_nodes.tags` column remains as a deterministic comma-separated cache so existing Markdown exports, QML roles, revisions, and FTS indexing remain compatible. Repository tag operations keep this cache synchronized.
 

@@ -128,6 +128,7 @@ private Q_SLOTS:
     void revisionHistoryCreatesAndRestoresPreviousState();
     void fullTextSearchFindsFieldsAndStaysSynchronizedWhenAvailable();
     void fallbackSearchFindsFieldsAndExcludesTrashedPrompts();
+    void usageAnalyticsRecordsAndAggregates();
 };
 
 void PromptRepositoryTest::createsUpdatesAndDeletesPromptTree()
@@ -1091,6 +1092,53 @@ void PromptRepositoryTest::fallbackSearchFindsFieldsAndExcludesTrashedPrompts()
     ids = repository.searchPromptIds(QStringLiteral("allocator"), PromptRepository::SearchBackend::Fallback, &error_message);
     QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
     QVERIFY(ids.isEmpty());
+}
+
+void PromptRepositoryTest::usageAnalyticsRecordsAndAggregates()
+{
+    QTemporaryDir temporary_dir;
+    QVERIFY(temporary_dir.isValid());
+
+    QString error_message;
+    PromptRepository repository;
+    QVERIFY2(repository.open(temporary_dir.filePath(QStringLiteral("usage.sqlite3")), &error_message), qPrintable(error_message));
+    QVERIFY2(repository.initializeSchema(&error_message), qPrintable(error_message));
+
+    const auto root = repository.createNode(QString(),
+                                            QStringLiteral("Root"),
+                                            QStringLiteral("Root body content"),
+                                            QString(),
+                                            QStringLiteral("root"),
+                                            &error_message);
+    QVERIFY2(root.has_value(), qPrintable(error_message));
+    const auto child = repository.createNode(root->id,
+                                             QStringLiteral("Child"),
+                                             QStringLiteral("Child body content"),
+                                             QString(),
+                                             QStringLiteral("child"),
+                                             &error_message);
+    QVERIFY2(child.has_value(), qPrintable(error_message));
+
+    QVERIFY2(repository.recordPromptUsageEvent(root->id, QStringLiteral("copy"), 100, 25, &error_message), qPrintable(error_message));
+    QVERIFY2(repository.recordPromptUsageEvent(root->id, QStringLiteral("copy"), 80, 20, &error_message), qPrintable(error_message));
+    QVERIFY2(repository.recordPromptUsageEvent(child->id, QStringLiteral("copy_chain"), 40, 10, &error_message), qPrintable(error_message));
+
+    const QVariantMap global = repository.loadGlobalUsageStats(&error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    QCOMPARE(global.value(QStringLiteral("eventCount")).toInt(), 3);
+    QCOMPARE(global.value(QStringLiteral("copiedCharacters")).toInt(), 220);
+    QCOMPARE(global.value(QStringLiteral("copiedEstimatedTokens")).toInt(), 55);
+
+    const QVariantList popular = repository.loadPopularPromptStats(5, &error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    QVERIFY(popular.size() >= 2);
+    QCOMPARE(popular.first().toMap().value(QStringLiteral("id")).toString(), root->id);
+    QCOMPARE(popular.first().toMap().value(QStringLiteral("uses")).toInt(), 2);
+
+    const QVariantList weekly = repository.loadUsageTimelineStats(QStringLiteral("week"), 8, &error_message);
+    QVERIFY2(error_message.isEmpty(), qPrintable(error_message));
+    QVERIFY(!weekly.isEmpty());
+    QVERIFY(weekly.first().toMap().value(QStringLiteral("bucket")).toString().startsWith(QStringLiteral("20")));
 }
 
 QTEST_MAIN(PromptRepositoryTest)

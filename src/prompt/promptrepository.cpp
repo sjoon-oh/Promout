@@ -3,6 +3,8 @@
 #include "prompt/promptdatabasemigrator.h"
 
 #include <QDateTime>
+#include <QDate>
+#include <QTimeZone>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -284,6 +286,60 @@ QString fts5QueryFromTokens(const QStringList &tokens)
     }
     return terms.join(QStringLiteral(" AND "));
 }
+
+bool insertSeedUsageEvent(const QSqlDatabase &database,
+                          const QString &prompt_id,
+                          const QString &action,
+                          int text_chars,
+                          int estimated_tokens,
+                          const QString &created_at,
+                          QString *error_message)
+{
+    QSqlQuery event_query(database);
+    event_query.prepare(QStringLiteral("INSERT INTO prompt_usage_events(prompt_id, action, text_chars, estimated_tokens, created_at) "
+                                       "VALUES(:prompt_id, :action, :text_chars, :estimated_tokens, :created_at)"));
+    event_query.bindValue(QStringLiteral(":prompt_id"), prompt_id);
+    event_query.bindValue(QStringLiteral(":action"), action);
+    event_query.bindValue(QStringLiteral(":text_chars"), text_chars);
+    event_query.bindValue(QStringLiteral(":estimated_tokens"), estimated_tokens);
+    event_query.bindValue(QStringLiteral(":created_at"), created_at);
+    if (!event_query.exec()) {
+        setError(error_message, event_query.lastError().text());
+        return false;
+    }
+
+    QSqlQuery daily_query(database);
+    daily_query.prepare(QStringLiteral("INSERT INTO prompt_usage_daily(event_date, prompt_id, action, uses, text_chars, estimated_tokens) "
+                                       "VALUES(:event_date, :prompt_id, :action, 1, :text_chars, :estimated_tokens) "
+                                       "ON CONFLICT(event_date, prompt_id, action) DO UPDATE SET "
+                                       "uses = uses + 1, "
+                                       "text_chars = text_chars + excluded.text_chars, "
+                                       "estimated_tokens = estimated_tokens + excluded.estimated_tokens"));
+    daily_query.bindValue(QStringLiteral(":event_date"), created_at.left(10));
+    daily_query.bindValue(QStringLiteral(":prompt_id"), prompt_id);
+    daily_query.bindValue(QStringLiteral(":action"), action);
+    daily_query.bindValue(QStringLiteral(":text_chars"), text_chars);
+    daily_query.bindValue(QStringLiteral(":estimated_tokens"), estimated_tokens);
+    if (!daily_query.exec()) {
+        setError(error_message, daily_query.lastError().text());
+        return false;
+    }
+
+    QSqlQuery totals_query(database);
+    totals_query.prepare(QStringLiteral("UPDATE prompt_usage_totals "
+                                        "SET uses = uses + 1, "
+                                        "text_chars = text_chars + :text_chars, "
+                                        "estimated_tokens = estimated_tokens + :estimated_tokens "
+                                        "WHERE singleton_id = 1"));
+    totals_query.bindValue(QStringLiteral(":text_chars"), text_chars);
+    totals_query.bindValue(QStringLiteral(":estimated_tokens"), estimated_tokens);
+    if (!totals_query.exec()) {
+        setError(error_message, totals_query.lastError().text());
+        return false;
+    }
+
+    return true;
+}
 } // namespace
 
 bool PromptRepository::open(const QString &database_path, QString *error_message)
@@ -385,6 +441,67 @@ bool PromptRepository::seedIfEmpty(QString *error_message)
     if (!research.has_value()) {
         rollbackTransaction();
         return false;
+    }
+
+    QSqlQuery totals_init_query(database_manager_.database());
+    if (!totals_init_query.exec(QStringLiteral("INSERT INTO prompt_usage_totals(singleton_id, uses, text_chars, estimated_tokens) "
+                                               "VALUES(1, 0, 0, 0) "
+                                               "ON CONFLICT(singleton_id) DO NOTHING"))) {
+        rollbackTransaction();
+        setError(error_message, totals_init_query.lastError().text());
+        return false;
+    }
+
+    const QVector<QString> prompt_ids{
+        general->id,
+        coding->id,
+        debugging->id,
+        research->id
+    };
+    const QVector<QString> actions{
+        QStringLiteral("copy"),
+        QStringLiteral("copy_chain"),
+        QStringLiteral("copy_markdown"),
+        QStringLiteral("copy_custom")
+    };
+
+    const QDate today = QDate::currentDate();
+    // Seed a long synthetic history for first-launch visualization/testing:
+    // up to ~3 years with varying density so charts show diverse patterns.
+    for (int day_offset = 0; day_offset < 1080; ++day_offset) {
+        const QDate date = today.addDays(-day_offset);
+        const int month_bucket = day_offset / 30;
+        const int era = std::max(0, 10 - (month_bucket / 4));
+        const int weekly_wave = ((day_offset % 14) < 7) ? 2 : 0;
+        const int monthly_wave = ((day_offset % 31) == 0) ? 3 : 0;
+        const int burst = ((day_offset % 53) == 0) ? 5 : 0;
+        const int daily_volume = std::max(0, era + weekly_wave + monthly_wave + burst - 2);
+        if (daily_volume <= 0) {
+            continue;
+        }
+
+        for (int i = 0; i < daily_volume; ++i) {
+            const int prompt_index = (day_offset + (i * 3)) % prompt_ids.size();
+            const int action_index = (day_offset + i) % actions.size();
+            const int chars = 180 + ((day_offset * 13 + i * 41) % 820);
+            const int tokens = std::max(1, (chars + 3) / 4);
+            const int hour = 8 + ((day_offset + i) % 12);
+            const int minute = (day_offset * 7 + i * 11) % 60;
+            const int second = (day_offset * 5 + i * 17) % 60;
+            const QString created_at = QDateTime(date,
+                                                 QTime(hour, minute, second),
+                                                 QTimeZone::UTC).toString(Qt::ISODateWithMs);
+            if (!insertSeedUsageEvent(database_manager_.database(),
+                                      prompt_ids[prompt_index],
+                                      actions[action_index],
+                                      chars,
+                                      tokens,
+                                      created_at,
+                                      error_message)) {
+                rollbackTransaction();
+                return false;
+            }
+        }
     }
 
     if (!commitTransaction(&transaction_error)) {
@@ -2268,6 +2385,233 @@ bool PromptRepository::replaceDatabaseWithFile(const QString &source_path, QStri
         QFile::remove(backup_path);
     }
     return true;
+}
+
+bool PromptRepository::recordPromptUsageEvent(const QString &prompt_id,
+                                              const QString &action,
+                                              int text_chars,
+                                              int estimated_tokens,
+                                              QString *error_message)
+{
+    if (!database_manager_.isOpen()) {
+        setError(error_message, QStringLiteral("Database is not open."));
+        return false;
+    }
+    if (prompt_id.isEmpty()) {
+        setError(error_message, QStringLiteral("Cannot record usage without prompt id."));
+        return false;
+    }
+
+    const QString normalized_action = action.trimmed().isEmpty() ? QStringLiteral("copy") : action.trimmed();
+    const int safe_chars = std::max(0, text_chars);
+    const int safe_tokens = std::max(0, estimated_tokens);
+    const QString timestamp = nowUtcIso();
+    const QString event_date = timestamp.left(10);
+
+    QString transaction_error;
+    if (!beginTransaction(&transaction_error)) {
+        setError(error_message, transaction_error);
+        return false;
+    }
+
+    QSqlQuery event_query(database_manager_.database());
+    event_query.prepare(QStringLiteral("INSERT INTO prompt_usage_events(prompt_id, action, text_chars, estimated_tokens, created_at) "
+                                       "VALUES(:prompt_id, :action, :text_chars, :estimated_tokens, :created_at)"));
+    event_query.bindValue(QStringLiteral(":prompt_id"), prompt_id);
+    event_query.bindValue(QStringLiteral(":action"), normalized_action);
+    event_query.bindValue(QStringLiteral(":text_chars"), safe_chars);
+    event_query.bindValue(QStringLiteral(":estimated_tokens"), safe_tokens);
+    event_query.bindValue(QStringLiteral(":created_at"), timestamp);
+    if (!event_query.exec()) {
+        rollbackTransaction();
+        setError(error_message, event_query.lastError().text());
+        return false;
+    }
+
+    QSqlQuery daily_query(database_manager_.database());
+    daily_query.prepare(QStringLiteral("INSERT INTO prompt_usage_daily(event_date, prompt_id, action, uses, text_chars, estimated_tokens) "
+                                       "VALUES(:event_date, :prompt_id, :action, 1, :text_chars, :estimated_tokens) "
+                                       "ON CONFLICT(event_date, prompt_id, action) DO UPDATE SET "
+                                       "uses = uses + 1, "
+                                       "text_chars = text_chars + excluded.text_chars, "
+                                       "estimated_tokens = estimated_tokens + excluded.estimated_tokens"));
+    daily_query.bindValue(QStringLiteral(":event_date"), event_date);
+    daily_query.bindValue(QStringLiteral(":prompt_id"), prompt_id);
+    daily_query.bindValue(QStringLiteral(":action"), normalized_action);
+    daily_query.bindValue(QStringLiteral(":text_chars"), safe_chars);
+    daily_query.bindValue(QStringLiteral(":estimated_tokens"), safe_tokens);
+    if (!daily_query.exec()) {
+        rollbackTransaction();
+        setError(error_message, daily_query.lastError().text());
+        return false;
+    }
+
+    QSqlQuery totals_insert_query(database_manager_.database());
+    if (!totals_insert_query.exec(QStringLiteral("INSERT INTO prompt_usage_totals(singleton_id, uses, text_chars, estimated_tokens) "
+                                                 "VALUES(1, 0, 0, 0) ON CONFLICT(singleton_id) DO NOTHING"))) {
+        rollbackTransaction();
+        setError(error_message, totals_insert_query.lastError().text());
+        return false;
+    }
+
+    QSqlQuery totals_query(database_manager_.database());
+    totals_query.prepare(QStringLiteral("UPDATE prompt_usage_totals "
+                                        "SET uses = uses + 1, "
+                                        "text_chars = text_chars + :text_chars, "
+                                        "estimated_tokens = estimated_tokens + :estimated_tokens "
+                                        "WHERE singleton_id = 1"));
+    totals_query.bindValue(QStringLiteral(":text_chars"), safe_chars);
+    totals_query.bindValue(QStringLiteral(":estimated_tokens"), safe_tokens);
+    if (!totals_query.exec()) {
+        rollbackTransaction();
+        setError(error_message, totals_query.lastError().text());
+        return false;
+    }
+
+    if (!commitTransaction(&transaction_error)) {
+        rollbackTransaction();
+        setError(error_message, transaction_error);
+        return false;
+    }
+    return true;
+}
+
+QVariantMap PromptRepository::loadGlobalUsageStats(QString *error_message) const
+{
+    QVariantMap stats;
+    stats.insert(QStringLiteral("eventCount"), 0);
+    stats.insert(QStringLiteral("copiedCharacters"), 0);
+    stats.insert(QStringLiteral("copiedEstimatedTokens"), 0);
+
+    if (!database_manager_.isOpen()) {
+        setError(error_message, QStringLiteral("Database is not open."));
+        return stats;
+    }
+
+    QSqlQuery query(database_manager_.database());
+    if (!query.exec(QStringLiteral("SELECT uses, text_chars, estimated_tokens "
+                                   "FROM prompt_usage_totals WHERE singleton_id = 1"))) {
+        setError(error_message, query.lastError().text());
+        return stats;
+    }
+    if (!query.next()) {
+        return stats;
+    }
+
+    stats.insert(QStringLiteral("eventCount"), query.value(0).toLongLong());
+    stats.insert(QStringLiteral("copiedCharacters"), query.value(1).toLongLong());
+    stats.insert(QStringLiteral("copiedEstimatedTokens"), query.value(2).toLongLong());
+    return stats;
+}
+
+QVariantMap PromptRepository::loadLibraryContentStats(QString *error_message) const
+{
+    QVariantMap stats;
+    stats.insert(QStringLiteral("promptCount"), 0);
+    stats.insert(QStringLiteral("totalCharacters"), 0);
+    stats.insert(QStringLiteral("totalEstimatedTokens"), 0);
+
+    if (!database_manager_.isOpen()) {
+        setError(error_message, QStringLiteral("Database is not open."));
+        return stats;
+    }
+
+    QSqlQuery query(database_manager_.database());
+    if (!query.exec(QStringLiteral("SELECT COUNT(*), COALESCE(SUM(LENGTH(body)), 0) "
+                                   "FROM prompt_nodes WHERE deleted_at IS NULL"))) {
+        setError(error_message, query.lastError().text());
+        return stats;
+    }
+    if (!query.next()) {
+        return stats;
+    }
+    const qint64 count = query.value(0).toLongLong();
+    const qint64 chars = query.value(1).toLongLong();
+    stats.insert(QStringLiteral("promptCount"), count);
+    stats.insert(QStringLiteral("totalCharacters"), chars);
+    stats.insert(QStringLiteral("totalEstimatedTokens"), std::max<qint64>(0, (chars + 3) / 4));
+    return stats;
+}
+
+QVariantList PromptRepository::loadPopularPromptStats(int limit, QString *error_message) const
+{
+    QVariantList items;
+    if (!database_manager_.isOpen()) {
+        setError(error_message, QStringLiteral("Database is not open."));
+        return items;
+    }
+
+    const int bounded_limit = std::clamp(limit, 1, 50);
+    QSqlQuery query(database_manager_.database());
+    query.prepare(QStringLiteral("SELECT p.id, p.title, COALESCE(SUM(d.uses), 0) AS uses, "
+                                 "COALESCE(SUM(d.estimated_tokens), 0) AS tokens, "
+                                 "COALESCE(SUM(d.text_chars), 0) AS chars "
+                                 "FROM prompt_usage_daily d "
+                                 "JOIN prompt_nodes p ON p.id = d.prompt_id "
+                                 "WHERE p.deleted_at IS NULL "
+                                 "GROUP BY p.id, p.title "
+                                 "ORDER BY uses DESC, tokens DESC, lower(p.title) "
+                                 "LIMIT :limit"));
+    query.bindValue(QStringLiteral(":limit"), bounded_limit);
+    if (!query.exec()) {
+        setError(error_message, query.lastError().text());
+        return items;
+    }
+
+    while (query.next()) {
+        QVariantMap item;
+        item.insert(QStringLiteral("id"), query.value(0).toString());
+        item.insert(QStringLiteral("title"), query.value(1).toString());
+        item.insert(QStringLiteral("uses"), query.value(2).toLongLong());
+        item.insert(QStringLiteral("tokens"), query.value(3).toLongLong());
+        item.insert(QStringLiteral("chars"), query.value(4).toLongLong());
+        items.push_back(item);
+    }
+    return items;
+}
+
+QVariantList PromptRepository::loadUsageTimelineStats(const QString &bucket, int limit, QString *error_message) const
+{
+    QVariantList items;
+    if (!database_manager_.isOpen()) {
+        setError(error_message, QStringLiteral("Database is not open."));
+        return items;
+    }
+
+    const QString normalized_bucket = bucket.trimmed().toLower();
+
+    const int bounded_limit = std::clamp(limit, 1, 120);
+    QSqlQuery query(database_manager_.database());
+    const QString source_date = QStringLiteral("event_date");
+    const QString bucket_expr = normalized_bucket == QStringLiteral("week")
+                                    ? QStringLiteral("strftime('%Y-W%W', %1)").arg(source_date)
+                                    : normalized_bucket == QStringLiteral("month")
+                                          ? QStringLiteral("strftime('%Y-%m', %1)").arg(source_date)
+                                          : source_date;
+    const QString sql = QStringLiteral("SELECT %1 AS bucket, COALESCE(SUM(uses), 0) AS uses, "
+                                       "COALESCE(SUM(estimated_tokens), 0) AS tokens, "
+                                       "COALESCE(SUM(text_chars), 0) AS chars "
+                                       "FROM prompt_usage_daily "
+                                       "GROUP BY bucket "
+                                       "ORDER BY bucket DESC "
+                                       "LIMIT :limit")
+                            .arg(bucket_expr);
+    query.prepare(sql);
+    query.bindValue(QStringLiteral(":limit"), bounded_limit);
+    if (!query.exec()) {
+        setError(error_message, query.lastError().text());
+        return items;
+    }
+
+    while (query.next()) {
+        QVariantMap item;
+        item.insert(QStringLiteral("bucket"), query.value(0).toString());
+        item.insert(QStringLiteral("uses"), query.value(1).toLongLong());
+        item.insert(QStringLiteral("tokens"), query.value(2).toLongLong());
+        item.insert(QStringLiteral("chars"), query.value(3).toLongLong());
+        items.push_back(item);
+    }
+    return items;
 }
 
 QStringList PromptRepository::searchPromptIdsWithFts5(const QStringList &tokens, bool include_trashed, QString *error_message) const

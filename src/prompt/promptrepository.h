@@ -6,6 +6,8 @@
 
 #include <QString>
 #include <QStringList>
+#include <QVariantList>
+#include <QVariantMap>
 #include <QVector>
 
 #include <optional>
@@ -108,6 +110,15 @@ public:
     [[nodiscard]] QString databasePath() const;
     [[nodiscard]] bool exportDatabaseToFile(const QString &destination_path, QString *error_message = nullptr) const;
     [[nodiscard]] bool replaceDatabaseWithFile(const QString &source_path, QString *error_message = nullptr);
+    [[nodiscard]] bool recordPromptUsageEvent(const QString &prompt_id,
+                                              const QString &action,
+                                              int text_chars,
+                                              int estimated_tokens,
+                                              QString *error_message = nullptr);
+    [[nodiscard]] QVariantMap loadGlobalUsageStats(QString *error_message = nullptr) const;
+    [[nodiscard]] QVariantMap loadLibraryContentStats(QString *error_message = nullptr) const;
+    [[nodiscard]] QVariantList loadPopularPromptStats(int limit, QString *error_message = nullptr) const;
+    [[nodiscard]] QVariantList loadUsageTimelineStats(const QString &bucket, int limit, QString *error_message = nullptr) const;
 
 private:
     [[nodiscard]] QString defaultDatabasePath() const;

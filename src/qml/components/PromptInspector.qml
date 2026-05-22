@@ -20,6 +20,11 @@ Pane {
     property var revisionItems: []
     property var selectedRevisionDetails: ({})
     property var revisionDiffLines: []
+    property var libraryGlobal: ({})
+    property var popularPrompts: []
+    property var treeStats: []
+    property var timelineDay: []
+    property var timelineWeek: []
     readonly property int maxDiffLines: 6000
     property Window ownerWindow: null
 
@@ -32,6 +37,30 @@ Pane {
         revisionDiffLines = buildApproxLineDiff(PromptController.selectedBody,
                                                 selectedRevisionDetails.body ? selectedRevisionDetails.body : "")
         revisionDetailsWindow.open()
+    }
+
+    function refreshLibraryIntelligence() {
+        libraryGlobal = PromptController.libraryGlobalStats()
+        popularPrompts = PromptController.libraryPopularPrompts(5)
+        treeStats = PromptController.libraryTreeStats()
+        timelineDay = PromptController.libraryTimelineStats("day", 15)
+        timelineWeek = PromptController.libraryTimelineStats("week", 15)
+    }
+
+    function maxUses(items) {
+        let maxValue = 1
+        for (let i = 0; i < items.length; ++i) {
+            const uses = Number(items[i].uses || 0)
+            if (uses > maxValue) {
+                maxValue = uses
+            }
+        }
+        return maxValue
+    }
+
+    function latestChronological(items, maxBars) {
+        const count = Math.min(maxBars, items.length)
+        return items.slice(0, count).reverse()
     }
 
     function buildApproxLineDiff(currentText, revisionText) {
@@ -142,12 +171,37 @@ Pane {
         border.color: theme.border
     }
 
-    Component.onCompleted: refreshRevisionItems()
+    Component.onCompleted: {
+        refreshRevisionItems()
+        refreshLibraryIntelligence()
+    }
 
     Connections {
         target: PromptController
-        function onSelectedPromptChanged() { root.refreshRevisionItems() }
+        function onSelectedPromptChanged() {
+            root.refreshRevisionItems()
+            if (!PromptController.hasSelection) {
+                root.refreshLibraryIntelligence()
+            }
+        }
         function onRevisionHistoryChanged() { root.refreshRevisionItems() }
+        function onPromptCountChanged() {
+            if (!PromptController.hasSelection) {
+                root.refreshLibraryIntelligence()
+            }
+        }
+        function onTrashCountChanged() {
+            if (!PromptController.hasSelection) {
+                root.refreshLibraryIntelligence()
+            }
+        }
+    }
+
+    Timer {
+        interval: 4000
+        running: root.visible && !PromptController.hasSelection
+        repeat: true
+        onTriggered: root.refreshLibraryIntelligence()
     }
 
     function statusValue(value) {
@@ -237,6 +291,261 @@ Pane {
             }
 
             Frame {
+                visible: !PromptController.hasSelection
+                Layout.fillWidth: true
+                Layout.preferredWidth: 0
+                padding: 12
+                clip: true
+
+                background: Rectangle {
+                    radius: 12
+                    color: theme.card
+                    border.width: 1
+                    border.color: theme.border
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 8
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        PromoutIcon {
+                            Layout.preferredWidth: 14
+                            Layout.preferredHeight: 14
+                            name: "stats"
+                            color: theme.icon
+                            strokeWidth: 1.6
+                        }
+
+                        Label {
+                            text: qsTr("Library Intelligence")
+                            font.pixelSize: root.sectionTitleSize
+                            font.bold: true
+                            Layout.fillWidth: true
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        StatRow { labelText: qsTr("Active prompts"); valueText: PromptController.compactCount(root.libraryGlobal.promptCount || 0) }
+                        StatRow { labelText: qsTr("Library chars"); valueText: PromptController.compactCount(root.libraryGlobal.totalCharacters || 0) }
+                        StatRow { labelText: qsTr("Library tokens"); valueText: PromptController.compactCount(root.libraryGlobal.totalEstimatedTokens || 0) }
+                        StatRow { labelText: qsTr("Total copies"); valueText: PromptController.compactCount(root.libraryGlobal.usageEventCount || 0) }
+                    }
+
+                    Rectangle { Layout.fillWidth: true; height: 1; color: theme.borderSubtle }
+
+                    Label {
+                        text: qsTr("Popular prompts")
+                        color: theme.subtleText
+                        font.pixelSize: 11
+                        font.bold: true
+                    }
+                    Repeater {
+                        model: root.popularPrompts
+                        delegate: Item {
+                            Layout.fillWidth: true
+                            implicitHeight: 18
+
+                            Text {
+                                id: popularLink
+                                anchors.fill: parent
+                                verticalAlignment: Text.AlignVCenter
+                                color: linkHover.containsMouse ? theme.accentHover : theme.accent
+                                font.underline: true
+                                elide: Text.ElideRight
+                                text: qsTr("%1 · %2 uses").arg(modelData.title).arg(PromptController.compactCount(modelData.uses || 0))
+                            }
+
+                            MouseArea {
+                                id: linkHover
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: PromptController.selectPrompt(modelData.id)
+                            }
+                        }
+                    }
+                    Label {
+                        visible: root.popularPrompts.length === 0
+                        text: qsTr("No usage data yet. Copy prompts to build stats.")
+                        color: theme.mutedText
+                        wrapMode: Text.WordWrap
+                    }
+
+                    Rectangle { Layout.fillWidth: true; height: 1; color: theme.borderSubtle }
+
+                    Label {
+                        text: qsTr("Tree breakdown")
+                        color: theme.subtleText
+                        font.pixelSize: 11
+                        font.bold: true
+                    }
+                    Repeater {
+                        model: root.treeStats
+                        delegate: Label {
+                            Layout.fillWidth: true
+                            color: theme.mutedText
+                            elide: Text.ElideRight
+                            text: qsTr("%1 · %2 nodes · %3 uses")
+                                .arg(modelData.title)
+                                .arg(PromptController.compactCount(modelData.nodeCount || 0))
+                                .arg(PromptController.compactCount(modelData.uses || 0))
+                        }
+                    }
+
+                    Rectangle { Layout.fillWidth: true; height: 1; color: theme.borderSubtle }
+
+                    Label {
+                        visible: root.timelineDay.length > 0
+                        text: qsTr("Daily usage")
+                        color: theme.subtleText
+                        font.pixelSize: 11
+                        font.bold: true
+                    }
+                    RowLayout {
+                        visible: root.timelineDay.length > 0
+                        Layout.fillWidth: true
+                        spacing: 4
+
+                        ColumnLayout {
+                            Layout.preferredWidth: 32
+                            Layout.fillHeight: true
+                            spacing: 0
+                            Label {
+                                Layout.alignment: Qt.AlignLeft | Qt.AlignTop
+                                text: PromptController.compactCount(root.maxUses(root.timelineDay))
+                                font.pixelSize: 9
+                                color: theme.subtleText
+                            }
+                            Item { Layout.fillHeight: true }
+                            Label {
+                                Layout.alignment: Qt.AlignLeft | Qt.AlignBottom
+                                text: "0"
+                                font.pixelSize: 9
+                                color: theme.subtleText
+                            }
+                        }
+
+                        Rectangle {
+                            width: 1
+                            Layout.fillHeight: true
+                            color: theme.border
+                        }
+
+                        Repeater {
+                            model: root.latestChronological(root.timelineDay, 15)
+                            delegate: Rectangle {
+                                required property var modelData
+                                readonly property real maxDailyUses: root.maxUses(root.timelineDay)
+                                readonly property real normalized: maxDailyUses <= 0 ? 0 : (Number(modelData.uses || 0) / maxDailyUses)
+                                readonly property real barHeight: Math.max(4, normalized * 48)
+                                readonly property real targetWidth: (parent.width - ((15 - 1) * 4) - 32 - 1 - 4) / 15
+                                width: Math.max(10, Math.min(24, Math.floor(targetWidth)))
+                                height: 54
+                                radius: 4
+                                color: "transparent"
+                                border.width: 0
+
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    height: parent.barHeight
+                                    radius: 3
+                                    color: theme.accentHover
+                                }
+
+                                ToolTip.visible: dailyMouse.containsMouse
+                                ToolTip.text: qsTr("%1: %2 uses").arg(modelData.bucket).arg(PromptController.compactCount(modelData.uses || 0))
+                                MouseArea {
+                                    id: dailyMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle { visible: root.timelineDay.length > 0; Layout.fillWidth: true; height: 1; color: theme.borderSubtle }
+
+                    Label {
+                        text: qsTr("Weekly usage")
+                        color: theme.subtleText
+                        font.pixelSize: 11
+                        font.bold: true
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 4
+
+                        ColumnLayout {
+                            Layout.preferredWidth: 32
+                            Layout.fillHeight: true
+                            spacing: 0
+                            Label {
+                                Layout.alignment: Qt.AlignLeft | Qt.AlignTop
+                                text: PromptController.compactCount(root.maxUses(root.timelineWeek))
+                                font.pixelSize: 9
+                                color: theme.subtleText
+                            }
+                            Item { Layout.fillHeight: true }
+                            Label {
+                                Layout.alignment: Qt.AlignLeft | Qt.AlignBottom
+                                text: "0"
+                                font.pixelSize: 9
+                                color: theme.subtleText
+                            }
+                        }
+
+                        Rectangle {
+                            width: 1
+                            Layout.fillHeight: true
+                            color: theme.border
+                        }
+
+                        Repeater {
+                            model: root.latestChronological(root.timelineWeek, 15)
+                            delegate: Rectangle {
+                                required property var modelData
+                                readonly property real maxWeeklyUses: root.maxUses(root.timelineWeek)
+                                readonly property real normalized: maxWeeklyUses <= 0 ? 0 : (Number(modelData.uses || 0) / maxWeeklyUses)
+                                readonly property real barHeight: Math.max(6, normalized * 64)
+                                readonly property real targetWidth: (parent.width - ((15 - 1) * 4) - 32 - 1 - 4) / 15
+                                width: Math.max(10, Math.min(24, Math.floor(targetWidth)))
+                                height: 70
+                                radius: 4
+                                color: "transparent"
+                                border.width: 0
+
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    height: parent.barHeight
+                                    radius: 3
+                                    color: theme.accentHover
+                                }
+
+                                ToolTip.visible: weeklyMouse.containsMouse
+                                ToolTip.text: qsTr("%1: %2 uses").arg(modelData.bucket).arg(PromptController.compactCount(modelData.uses || 0))
+                                MouseArea {
+                                    id: weeklyMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Frame {
+                visible: PromptController.hasSelection
                 Layout.fillWidth: true
                 Layout.preferredWidth: 0
                 padding: 12
@@ -320,6 +629,7 @@ Pane {
             }
 
             Frame {
+                visible: PromptController.hasSelection
                 Layout.fillWidth: true
                 Layout.preferredWidth: 0
                 padding: 12
@@ -406,7 +716,7 @@ Pane {
             }
 
             Frame {
-                visible: root.revisionItems.length > 0
+                visible: PromptController.hasSelection && root.revisionItems.length > 0
                 Layout.fillWidth: true
                 Layout.preferredWidth: 0
                 Layout.preferredHeight: 214
@@ -512,6 +822,7 @@ Pane {
             }
 
             Frame {
+                visible: PromptController.hasSelection
                 Layout.fillWidth: true
                 Layout.preferredWidth: 0
                 Layout.preferredHeight: 138

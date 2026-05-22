@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QHash>
 #include <QRegularExpression>
 #include <QSet>
 #include <QStringConverter>
@@ -969,7 +970,17 @@ void PromptController::copyPromptToClipboard(const QString &id)
         return;
     }
 
-    copyTextToClipboard(node->effectiveBody(), QStringLiteral("Copied %1 to clipboard.").arg(node->title));
+    const QString text = node->effectiveBody();
+    if (copyTextToClipboard(text, QStringLiteral("Copied %1 to clipboard.").arg(node->title))) {
+        QString usage_error;
+        const bool recorded = repository_ != nullptr
+                              && repository_->recordPromptUsageEvent(node->id,
+                                                                     QStringLiteral("copy"),
+                                                                     text.size(),
+                                                                     std::max(1, static_cast<int>((text.size() + 3) / 4)),
+                                                                     &usage_error);
+        static_cast<void>(recorded);
+    }
 }
 
 void PromptController::copySelectedPromptWithAncestorsToClipboard()
@@ -1001,8 +1012,17 @@ void PromptController::copyPromptWithAncestorsToClipboard(const QString &id)
         reportError(compose_error.isEmpty() ? QStringLiteral("Could not assemble prompt chain.") : compose_error);
         return;
     }
-    copyTextToClipboard(*text,
-                        QStringLiteral("Copied %1 prompt parts from root to current prompt.").arg(chain.size()));
+    if (copyTextToClipboard(*text,
+                            QStringLiteral("Copied %1 prompt parts from root to current prompt.").arg(chain.size()))) {
+        QString usage_error;
+        const bool recorded = repository_ != nullptr
+                              && repository_->recordPromptUsageEvent(id,
+                                                                     QStringLiteral("copy_chain"),
+                                                                     text->size(),
+                                                                     std::max(1, static_cast<int>((text->size() + 3) / 4)),
+                                                                     &usage_error);
+        static_cast<void>(recorded);
+    }
 }
 
 void PromptController::copySelectedPromptAsMarkdownToClipboard()
@@ -1032,7 +1052,17 @@ void PromptController::copyPromptAsMarkdownToClipboard(const QString &id)
         reportError(QStringLiteral("Cannot export %1 because its prompt reference is broken.").arg(selected_node->title));
         return;
     }
-    copyTextToClipboard(composeMarkdownForNode(*selected_node), QStringLiteral("Copied current prompt as Markdown."));
+    const QString text = composeMarkdownForNode(*selected_node);
+    if (copyTextToClipboard(text, QStringLiteral("Copied current prompt as Markdown."))) {
+        QString usage_error;
+        const bool recorded = repository_ != nullptr
+                              && repository_->recordPromptUsageEvent(selected_node->id,
+                                                                     QStringLiteral("copy_markdown"),
+                                                                     text.size(),
+                                                                     std::max(1, static_cast<int>((text.size() + 3) / 4)),
+                                                                     &usage_error);
+        static_cast<void>(recorded);
+    }
 }
 
 void PromptController::copySelectedPromptPathToClipboard()
@@ -1058,7 +1088,17 @@ void PromptController::copyPromptPathToClipboard(const QString &id)
     for (const PromptNode &node : chain) {
         titles.push_back(node.title);
     }
-    copyTextToClipboard(titles.join(QStringLiteral(" > ")), QStringLiteral("Copied prompt path to clipboard."));
+    const QString text = titles.join(QStringLiteral(" > "));
+    if (copyTextToClipboard(text, QStringLiteral("Copied prompt path to clipboard."))) {
+        QString usage_error;
+        const bool recorded = repository_ != nullptr
+                              && repository_->recordPromptUsageEvent(id,
+                                                                     QStringLiteral("copy_path"),
+                                                                     text.size(),
+                                                                     std::max(1, static_cast<int>((text.size() + 3) / 4)),
+                                                                     &usage_error);
+        static_cast<void>(recorded);
+    }
 }
 
 void PromptController::moveSelectedPromptUnder(const QString &new_parent_id)
@@ -1664,7 +1704,18 @@ void PromptController::copyPromptSelectionToClipboard(const QStringList &ids)
         reportError(compose_error.isEmpty() ? QStringLiteral("Could not assemble selected prompt parts.") : compose_error);
         return;
     }
-    copyTextToClipboard(*text, QStringLiteral("Copied %1 selected prompt parts to clipboard.").arg(selected_nodes.size()));
+    if (copyTextToClipboard(*text, QStringLiteral("Copied %1 selected prompt parts to clipboard.").arg(selected_nodes.size()))) {
+        QString usage_error;
+        for (const PromptNode &node : selected_nodes) {
+            const bool recorded = repository_ != nullptr
+                                  && repository_->recordPromptUsageEvent(node.id,
+                                                                         QStringLiteral("copy_custom"),
+                                                                         node.effectiveBody().size(),
+                                                                         std::max(1, static_cast<int>((node.effectiveBody().size() + 3) / 4)),
+                                                                         &usage_error);
+            static_cast<void>(recorded);
+        }
+    }
 }
 
 QVariantList PromptController::selectedPromptRevisions() const
@@ -1717,6 +1768,138 @@ QVariantMap PromptController::revisionDetails(const QString &revision_id) const
     details.insert(QStringLiteral("createdAt"), revision->created_at);
     details.insert(QStringLiteral("changeSummary"), revision->change_summary);
     return details;
+}
+
+QVariantMap PromptController::libraryGlobalStats() const
+{
+    QVariantMap stats;
+    stats.insert(QStringLiteral("promptCount"), promptCount());
+    stats.insert(QStringLiteral("trashCount"), trashCount());
+    stats.insert(QStringLiteral("totalCharacters"), 0);
+    stats.insert(QStringLiteral("totalEstimatedTokens"), 0);
+    stats.insert(QStringLiteral("usageEventCount"), 0);
+    stats.insert(QStringLiteral("usageCharacters"), 0);
+    stats.insert(QStringLiteral("usageEstimatedTokens"), 0);
+
+    if (repository_ == nullptr) {
+        return stats;
+    }
+
+    QString error_message;
+    const QVariantMap library_stats = repository_->loadLibraryContentStats(&error_message);
+    if (error_message.isEmpty()) {
+        stats.insert(QStringLiteral("promptCount"), library_stats.value(QStringLiteral("promptCount")).toLongLong());
+        stats.insert(QStringLiteral("totalCharacters"), library_stats.value(QStringLiteral("totalCharacters")).toLongLong());
+        stats.insert(QStringLiteral("totalEstimatedTokens"), library_stats.value(QStringLiteral("totalEstimatedTokens")).toLongLong());
+    }
+
+    error_message.clear();
+    const QVariantMap usage_stats = repository_->loadGlobalUsageStats(&error_message);
+    if (error_message.isEmpty()) {
+        stats.insert(QStringLiteral("usageEventCount"), usage_stats.value(QStringLiteral("eventCount")).toLongLong());
+        stats.insert(QStringLiteral("usageCharacters"), usage_stats.value(QStringLiteral("copiedCharacters")).toLongLong());
+        stats.insert(QStringLiteral("usageEstimatedTokens"), usage_stats.value(QStringLiteral("copiedEstimatedTokens")).toLongLong());
+    }
+    return stats;
+}
+
+QVariantList PromptController::libraryPopularPrompts(int limit) const
+{
+    if (repository_ == nullptr) {
+        return {};
+    }
+    QString error_message;
+    return repository_->loadPopularPromptStats(limit, &error_message);
+}
+
+QVariantList PromptController::libraryTreeStats() const
+{
+    QVariantList result;
+    if (repository_ == nullptr) {
+        return result;
+    }
+
+    QString error_message;
+    const QVector<PromptNode> nodes = repository_->loadNodes(&error_message);
+    if (!error_message.isEmpty() || nodes.isEmpty()) {
+        return result;
+    }
+
+    QHash<QString, PromptNode> by_id;
+    QHash<QString, QVector<QString>> children_by_parent;
+    by_id.reserve(nodes.size());
+    children_by_parent.reserve(nodes.size());
+    for (const PromptNode &node : nodes) {
+        by_id.insert(node.id, node);
+        children_by_parent[node.parent_id].push_back(node.id);
+    }
+
+    const QVariantList popular = libraryPopularPrompts(100);
+    QHash<QString, qint64> usage_by_id;
+    usage_by_id.reserve(popular.size());
+    for (const QVariant &entry : popular) {
+        const QVariantMap map = entry.toMap();
+        usage_by_id.insert(map.value(QStringLiteral("id")).toString(),
+                           map.value(QStringLiteral("uses")).toLongLong());
+    }
+
+    const QVector<QString> roots = children_by_parent.value(QString());
+    for (const QString &root_id : roots) {
+        const PromptNode root = by_id.value(root_id);
+        qint64 node_count = 0;
+        qint64 char_count = 0;
+        qint64 estimated_tokens = 0;
+        qint64 usage_count = 0;
+
+        QVector<QString> stack;
+        stack.push_back(root_id);
+        while (!stack.isEmpty()) {
+            const QString current_id = stack.takeLast();
+            const auto current_it = by_id.constFind(current_id);
+            if (current_it == by_id.cend()) {
+                continue;
+            }
+            const PromptNode &node = current_it.value();
+            ++node_count;
+            const int chars = node.effectiveBody().size();
+            char_count += chars;
+            estimated_tokens += std::max(1, (chars + 3) / 4);
+            usage_count += usage_by_id.value(node.id, 0);
+            for (const QString &child_id : children_by_parent.value(node.id)) {
+                stack.push_back(child_id);
+            }
+        }
+
+        QVariantMap item;
+        item.insert(QStringLiteral("id"), root.id);
+        item.insert(QStringLiteral("title"), root.title);
+        item.insert(QStringLiteral("nodeCount"), node_count);
+        item.insert(QStringLiteral("characters"), char_count);
+        item.insert(QStringLiteral("estimatedTokens"), estimated_tokens);
+        item.insert(QStringLiteral("uses"), usage_count);
+        result.push_back(item);
+    }
+
+    std::sort(result.begin(), result.end(), [](const QVariant &left, const QVariant &right) {
+        const QVariantMap lhs = left.toMap();
+        const QVariantMap rhs = right.toMap();
+        const qint64 lhs_uses = lhs.value(QStringLiteral("uses")).toLongLong();
+        const qint64 rhs_uses = rhs.value(QStringLiteral("uses")).toLongLong();
+        if (lhs_uses != rhs_uses) {
+            return lhs_uses > rhs_uses;
+        }
+        return lhs.value(QStringLiteral("title")).toString().localeAwareCompare(rhs.value(QStringLiteral("title")).toString()) < 0;
+    });
+    return result;
+}
+
+QVariantList PromptController::libraryTimelineStats(const QString &bucket, int limit) const
+{
+    if (repository_ == nullptr) {
+        return {};
+    }
+    QString error_message;
+    return repository_->loadUsageTimelineStats(bucket, limit, &error_message);
 }
 
 void PromptController::restoreRevision(const QString &revision_id)

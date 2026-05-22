@@ -561,6 +561,84 @@ bool applyMigration008(const QSqlDatabase &database, QString *error_message)
         && setMetadataValue(database, QStringLiteral("schema_notes"), QStringLiteral("v8: true prompt alias/reference links"), error_message);
 }
 
+bool applyMigration009(const QSqlDatabase &database, QString *error_message)
+{
+    return executeSql(database,
+                      QStringLiteral("CREATE TABLE IF NOT EXISTS prompt_usage_events ("
+                                     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                                     "prompt_id TEXT NOT NULL REFERENCES prompt_nodes(id) ON DELETE CASCADE, "
+                                     "action TEXT NOT NULL, "
+                                     "text_chars INTEGER NOT NULL DEFAULT 0, "
+                                     "estimated_tokens INTEGER NOT NULL DEFAULT 0, "
+                                     "created_at TEXT NOT NULL)"),
+                      error_message)
+        && executeSql(database,
+                      QStringLiteral("CREATE INDEX IF NOT EXISTS idx_prompt_usage_events_created "
+                                     "ON prompt_usage_events(created_at DESC)"),
+                      error_message)
+        && executeSql(database,
+                      QStringLiteral("CREATE INDEX IF NOT EXISTS idx_prompt_usage_events_prompt "
+                                     "ON prompt_usage_events(prompt_id, created_at DESC)"),
+                      error_message)
+        && setMetadataValue(database, QStringLiteral("schema_notes"), QStringLiteral("v9: prompt usage event analytics"), error_message);
+}
+
+bool applyMigration010(const QSqlDatabase &database, QString *error_message)
+{
+    if (!executeSql(database,
+                    QStringLiteral("CREATE TABLE IF NOT EXISTS prompt_usage_daily ("
+                                   "event_date TEXT NOT NULL, "
+                                   "prompt_id TEXT NOT NULL REFERENCES prompt_nodes(id) ON DELETE CASCADE, "
+                                   "action TEXT NOT NULL, "
+                                   "uses INTEGER NOT NULL DEFAULT 0, "
+                                   "text_chars INTEGER NOT NULL DEFAULT 0, "
+                                   "estimated_tokens INTEGER NOT NULL DEFAULT 0, "
+                                   "PRIMARY KEY(event_date, prompt_id, action))"),
+                    error_message)
+        || !executeSql(database,
+                       QStringLiteral("CREATE INDEX IF NOT EXISTS idx_prompt_usage_daily_prompt "
+                                      "ON prompt_usage_daily(prompt_id, event_date DESC)"),
+                       error_message)
+        || !executeSql(database,
+                       QStringLiteral("CREATE INDEX IF NOT EXISTS idx_prompt_usage_daily_date "
+                                      "ON prompt_usage_daily(event_date DESC)"),
+                       error_message)
+        || !executeSql(database,
+                       QStringLiteral("CREATE TABLE IF NOT EXISTS prompt_usage_totals ("
+                                      "singleton_id INTEGER PRIMARY KEY CHECK(singleton_id = 1), "
+                                      "uses INTEGER NOT NULL DEFAULT 0, "
+                                      "text_chars INTEGER NOT NULL DEFAULT 0, "
+                                      "estimated_tokens INTEGER NOT NULL DEFAULT 0)"),
+                       error_message)) {
+        return false;
+    }
+
+    if (!executeSql(database, QStringLiteral("DELETE FROM prompt_usage_daily"), error_message)
+        || !executeSql(database,
+                       QStringLiteral("INSERT INTO prompt_usage_daily(event_date, prompt_id, action, uses, text_chars, estimated_tokens) "
+                                      "SELECT substr(created_at, 1, 10), prompt_id, action, COUNT(*), "
+                                      "COALESCE(SUM(text_chars), 0), COALESCE(SUM(estimated_tokens), 0) "
+                                      "FROM prompt_usage_events "
+                                      "GROUP BY substr(created_at, 1, 10), prompt_id, action"),
+                       error_message)
+        || !executeSql(database,
+                       QStringLiteral("INSERT INTO prompt_usage_totals(singleton_id, uses, text_chars, estimated_tokens) "
+                                      "VALUES(1, 0, 0, 0) "
+                                      "ON CONFLICT(singleton_id) DO NOTHING"),
+                       error_message)
+        || !executeSql(database,
+                       QStringLiteral("UPDATE prompt_usage_totals "
+                                      "SET uses = COALESCE((SELECT SUM(uses) FROM prompt_usage_daily), 0), "
+                                      "text_chars = COALESCE((SELECT SUM(text_chars) FROM prompt_usage_daily), 0), "
+                                      "estimated_tokens = COALESCE((SELECT SUM(estimated_tokens) FROM prompt_usage_daily), 0) "
+                                      "WHERE singleton_id = 1"),
+                       error_message)) {
+        return false;
+    }
+
+    return setMetadataValue(database, QStringLiteral("schema_notes"), QStringLiteral("v10: persisted usage rollups for analytics"), error_message);
+}
+
 
 bool applyMigration(const QSqlDatabase &database, int version, QString *name, QString *error_message)
 {
@@ -589,6 +667,12 @@ bool applyMigration(const QSqlDatabase &database, int version, QString *name, QS
     case 8:
         *name = QStringLiteral("add true prompt reference links");
         return applyMigration008(database, error_message);
+    case 9:
+        *name = QStringLiteral("add prompt usage event analytics");
+        return applyMigration009(database, error_message);
+    case 10:
+        *name = QStringLiteral("add usage rollup materialization");
+        return applyMigration010(database, error_message);
     default:
         setError(error_message, QStringLiteral("Unknown Promout database migration version: %1").arg(version));
         return false;

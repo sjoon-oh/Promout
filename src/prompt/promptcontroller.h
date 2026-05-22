@@ -152,6 +152,10 @@ public:
     Q_INVOKABLE QVariantList selectedPromptRevisions() const;
     Q_INVOKABLE QVariantMap revisionDetails(const QString &revision_id) const;
     Q_INVOKABLE void restoreRevision(const QString &revision_id);
+    Q_INVOKABLE QVariantMap libraryGlobalStats() const;
+    Q_INVOKABLE QVariantList libraryPopularPrompts(int limit = 7) const;
+    Q_INVOKABLE QVariantList libraryTreeStats() const;
+    Q_INVOKABLE QVariantList libraryTimelineStats(const QString &bucket, int limit = 12) const;
     Q_INVOKABLE void setTagFilter(const QString &tag_name);
     Q_INVOKABLE void clearTagFilter();
     Q_INVOKABLE void renameTag(const QString &old_name, const QString &new_name);
