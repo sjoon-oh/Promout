@@ -1,5 +1,12 @@
 # Licensing notes
 
-For a private or closed-source application, replace this note with your chosen project license before distribution. Also keep the required license notices for Qt and any future third-party dependencies that you add.
+This repository now includes Qt distribution-compliance documents for closed-source distribution under LGPL-compatible terms:
 
-Do not copy GPL-only code, assets, or build logic from Kdenlive into this project unless you are prepared to comply with the relevant license obligations.
+- `LICENSES/qt/LGPL-3.0.txt` (official GNU text, unmodified)
+- `LICENSES/qt/GPL-3.0.txt` (official GNU text, unmodified)
+- `LICENSES/qt/QT_NOTICE.txt`
+- `LGPL_SOURCE_OFFER.md`
+- `DISTRIBUTION_TERMS.md`
+- `COMPLIANCE_CHECKLIST.md`
+
+Do not remove these files from release artifacts that bundle Qt libraries.

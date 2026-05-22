@@ -502,6 +502,10 @@ ApplicationWindow {
                 onTriggered: root.openSettingsDialog()
             }
             MenuItem {
+                text: qsTr("Licenses")
+                onTriggered: licensesDialog.open()
+            }
+            MenuItem {
                 text: qsTr("About Promout")
                 onTriggered: aboutDialog.open()
             }
@@ -1126,10 +1130,19 @@ ApplicationWindow {
     }
 
     PromoutMessageWindow {
+        id: licensesDialog
+        ownerWindow: root
+        title: qsTr("Licenses")
+        messageText: qsTr("Promout includes Qt libraries distributed under LGPL/GPL-compatible open-source terms.\n\nBundled documents in this distribution:\n- LICENSES/qt/QT_NOTICE.txt\n- LICENSES/qt/LGPL-3.0.txt\n- LICENSES/qt/GPL-3.0.txt\n- LGPL_SOURCE_OFFER.md\n- DISTRIBUTION_TERMS.md\n\nUpstream references:\n- Qt licensing: https://doc.qt.io/qt-6/licensing.html\n- Qt source packages: https://download.qt.io/official_releases/qt/\n\nFor binary distribution, keep these documents bundled and ensure store/EULA terms do not conflict with LGPL rights.")
+        showRejectButton: false
+        acceptText: qsTr("OK")
+    }
+
+    PromoutMessageWindow {
         id: aboutDialog
         ownerWindow: root
         title: qsTr("About Promout")
-        messageText: qsTr("Promout is a local-first prompt management application for reusable, branching prompt assets.\n\nApplication version: %1\nDatabase schema version: %2")
+        messageText: qsTr("Promout is a local-first prompt management application for reusable, branching prompt assets.\n\nApplication version: %1\nDatabase schema version: %2\n\nThird-party licensing notice:\nThis application uses the Qt framework and related Qt modules licensed under GNU LGPL v3 (or compatible open-source terms from The Qt Company).\n\nLGPL rights summary:\n- You may replace or modify LGPL-covered Qt libraries used by this app.\n- Distribution of this app must not restrict reverse engineering for debugging such modifications.\n\nLicense texts:\n- GNU LGPL v3: https://www.gnu.org/licenses/lgpl-3.0.html\n- GNU GPL v3: https://www.gnu.org/licenses/gpl-3.0.html\n- Qt licensing overview: https://doc.qt.io/qt-6/licensing.html\n\nCorresponding source for Qt libraries:\n- Official Qt source packages are available from: https://download.qt.io/official_releases/qt/\n- If this app distribution includes modified Qt libraries, the distributor must provide the corresponding modified source under LGPL terms.")
                      .arg(AppCore.appVersion)
                      .arg(PromptController.databaseSchemaVersion)
         showRejectButton: false

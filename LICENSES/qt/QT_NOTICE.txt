@@ -1,0 +1,19 @@
+Qt Licensing Notice for Promout
+================================
+
+Promout uses Qt libraries.
+
+This distribution includes Qt components licensed under GNU Lesser General Public License version 3 (LGPLv3), GNU General Public License version 3 (GPLv3), and/or other compatible Qt open-source terms as provided by The Qt Company.
+
+Bundled license texts:
+- LGPLv3: LICENSES/qt/LGPL-3.0.txt
+- GPLv3:  LICENSES/qt/GPL-3.0.txt
+
+Upstream licensing information:
+- https://doc.qt.io/qt-6/licensing.html
+
+LGPL rights reminder:
+- You may replace or modify LGPL-covered Qt libraries used by this application.
+- Distribution terms must not prohibit reverse engineering for debugging modifications to LGPL-covered Qt libraries.
+
+If this distribution contains modified Qt binaries, the distributor must provide corresponding modified source code under LGPL-compliant terms.
