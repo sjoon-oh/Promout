@@ -183,6 +183,9 @@ PromptController::PromptController(PromptRepository *repository, PromptGraphMode
     , graph_model_(graph_model)
     , tree_model_(tree_model)
 {
+    if (graph_model_ != nullptr) {
+        graph_model_->setRepository(repository_);
+    }
     memory_usage_timer_.setInterval(2000);
     memory_usage_timer_.setSingleShot(false);
     connect(&memory_usage_timer_, &QTimer::timeout, this, &PromptController::refreshApproximateMemoryUsage);

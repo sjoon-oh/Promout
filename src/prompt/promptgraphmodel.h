@@ -14,6 +14,8 @@
 
 #include <optional>
 
+class PromptRepository;
+
 class PromptGraphModel final : public QAbstractListModel
 {
     Q_OBJECT
@@ -82,6 +84,7 @@ public:
     Q_ENUM(LayoutPreset)
 
     explicit PromptGraphModel(QObject *parent = nullptr);
+    void setRepository(PromptRepository *repository);
 
     [[nodiscard]] int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     [[nodiscard]] QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
@@ -225,6 +228,7 @@ private:
     int layout_node_cap_ = 280;
     QString map_filter_query_;
     QStringList workspace_names_;
+    PromptRepository *repository_ = nullptr;
     int current_search_result_index_ = -1;
     int content_width_ = 640;
     int content_height_ = 480;

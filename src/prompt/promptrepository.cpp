@@ -26,13 +26,13 @@ QString nowUtcIso()
 
 QString promptNodeSelectList()
 {
-    return QStringLiteral("id, parent_id, title, body, description, tags, sort_order, map_x, map_y, created_at, updated_at, deleted_at");
+    return QStringLiteral("id, parent_id, title, body, description, tags, sort_order, map_x, map_y, created_at, updated_at, deleted_at, is_locked");
 }
 
 QString linkedPromptNodeSelectList()
 {
     return QStringLiteral("p.id, p.parent_id, p.title, p.body, p.description, p.tags, "
-                          "p.sort_order, p.map_x, p.map_y, p.created_at, p.updated_at, p.deleted_at, "
+                          "p.sort_order, p.map_x, p.map_y, p.created_at, p.updated_at, p.deleted_at, p.is_locked, "
                           "pl.target_prompt_id, t.title, t.body, t.description, t.tags, t.deleted_at, "
                           "CASE WHEN pl.target_prompt_id IS NOT NULL AND t.id IS NULL THEN 1 ELSE 0 END");
 }
@@ -58,19 +58,20 @@ PromptNode promptNodeFromQuery(const QSqlQuery &query)
     node.created_at = query.value(9).toString();
     node.updated_at = query.value(10).toString();
     node.deleted_at = query.value(11).toString();
+    node.is_locked = query.value(12).toInt() != 0;
     return node;
 }
 
 PromptNode linkedPromptNodeFromQuery(const QSqlQuery &query)
 {
     PromptNode node = promptNodeFromQuery(query);
-    node.link_target_id = query.value(12).toString();
-    node.link_target_title = query.value(13).toString();
-    node.link_target_body = query.value(14).toString();
-    node.link_target_description = query.value(15).toString();
-    node.link_target_tags = query.value(16).toString();
-    node.link_target_deleted = !query.value(17).isNull() && !query.value(17).toString().isEmpty();
-    node.link_target_missing = query.value(18).toInt() != 0;
+    node.link_target_id = query.value(13).toString();
+    node.link_target_title = query.value(14).toString();
+    node.link_target_body = query.value(15).toString();
+    node.link_target_description = query.value(16).toString();
+    node.link_target_tags = query.value(17).toString();
+    node.link_target_deleted = !query.value(18).isNull() && !query.value(18).toString().isEmpty();
+    node.link_target_missing = query.value(19).toInt() != 0;
     return node;
 }
 
@@ -2010,6 +2011,34 @@ bool PromptRepository::updateNodeMapPosition(const QString &id, int map_x, int m
         return false;
     }
 
+    return true;
+}
+
+bool PromptRepository::updateNodeLockState(const QString &id, bool locked, QString *error_message)
+{
+    if (!database_manager_.isOpen()) {
+        setError(error_message, QStringLiteral("Database is not open."));
+        return false;
+    }
+    if (id.isEmpty()) {
+        setError(error_message, QStringLiteral("Cannot update lock state without a prompt id."));
+        return false;
+    }
+
+    QSqlQuery query(database_manager_.database());
+    query.prepare(QStringLiteral("UPDATE prompt_nodes "
+                                 "SET is_locked = :is_locked "
+                                 "WHERE id = :id AND deleted_at IS NULL"));
+    query.bindValue(QStringLiteral(":id"), id);
+    query.bindValue(QStringLiteral(":is_locked"), locked ? 1 : 0);
+    if (!query.exec()) {
+        setError(error_message, query.lastError().text());
+        return false;
+    }
+    if (query.numRowsAffected() == 0) {
+        setError(error_message, QStringLiteral("Prompt node does not exist or is in Trash: %1").arg(id));
+        return false;
+    }
     return true;
 }
 

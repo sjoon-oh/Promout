@@ -16,6 +16,7 @@ struct PromptNode
     QString created_at;
     QString updated_at;
     QString deleted_at;
+    bool is_locked = false;
 
     QString link_target_id;
     QString link_target_title;

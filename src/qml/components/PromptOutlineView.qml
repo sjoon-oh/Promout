@@ -47,6 +47,7 @@ ListView {
         required property bool isLinked
         required property string linkTargetTitle
         required property bool linkBroken
+        required property bool isLocked
 
         width: ListView.view.width
         height: outlineVisible ? 37 : 0
@@ -138,6 +139,22 @@ ListView {
                 Layout.maximumWidth: 88
                 color: rowDelegate.isSelected ? theme.selectionText : theme.mutedText
                 font.pixelSize: 11
+            }
+
+            Rectangle {
+                visible: rowDelegate.isLocked
+                Layout.preferredWidth: 14
+                Layout.preferredHeight: 14
+                radius: 7
+                color: theme.selection
+
+                Label {
+                    anchors.centerIn: parent
+                    text: "L"
+                    color: "#ffffff"
+                    font.pixelSize: 9
+                    font.bold: true
+                }
             }
         }
 
@@ -265,6 +282,9 @@ ListView {
 
         onDoubleClicked: {
             if (PromptController.trashMode) {
+                return
+            }
+            if (rowDelegate.isLocked) {
                 return
             }
             PromptController.selectPrompt(rowDelegate.nodeId)

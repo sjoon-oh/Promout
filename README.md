@@ -162,7 +162,7 @@ Database import replaces the current local database file, so export a backup fir
 
 ## Database schema and migrations
 
-Promout uses ordered SQLite migrations instead of ad-hoc table/column creation. The current schema target is version `10`, tracked in the `app_metadata` table using the `schema_version` key. Applied migrations are also recorded in `schema_migrations`.
+Promout uses ordered SQLite migrations instead of ad-hoc table/column creation. The current schema target is version `11`, tracked in the `app_metadata` table using the `schema_version` key. Applied migrations are also recorded in `schema_migrations`.
 
 Schema versions:
 
@@ -178,6 +178,7 @@ Schema versions:
 | 8 | Adds `prompt_links` for true prompt reference/alias nodes that point to original prompts without duplicating body content. |
 | 9 | Adds `prompt_usage_events` for local usage analytics (copy counts, copied character/token estimates, timeline aggregation). |
 | 10 | Adds persisted analytics rollups (`prompt_usage_daily`, `prompt_usage_totals`) for faster inspector metrics and timeline queries. |
+| 11 | Adds persisted prompt lock state (`prompt_nodes.is_locked`) so navigator/map lock behavior survives restart. |
 
 The v7 tag migration parses old comma-separated prompt tags into normalized `tags` and `prompt_tags` rows. The `prompt_nodes.tags` column remains as a deterministic comma-separated cache so existing Markdown exports, QML roles, revisions, and FTS indexing remain compatible. Repository tag operations keep this cache synchronized.
 

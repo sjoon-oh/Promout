@@ -639,6 +639,18 @@ bool applyMigration010(const QSqlDatabase &database, QString *error_message)
     return setMetadataValue(database, QStringLiteral("schema_notes"), QStringLiteral("v10: persisted usage rollups for analytics"), error_message);
 }
 
+bool applyMigration011(const QSqlDatabase &database, QString *error_message)
+{
+    return executeSql(database,
+                      QStringLiteral("ALTER TABLE prompt_nodes ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0"),
+                      error_message)
+        && executeSql(database,
+                      QStringLiteral("CREATE INDEX IF NOT EXISTS idx_prompt_nodes_locked "
+                                     "ON prompt_nodes(is_locked)"),
+                      error_message)
+        && setMetadataValue(database, QStringLiteral("schema_notes"), QStringLiteral("v11: persist prompt lock state"), error_message);
+}
+
 
 bool applyMigration(const QSqlDatabase &database, int version, QString *name, QString *error_message)
 {
@@ -673,6 +685,9 @@ bool applyMigration(const QSqlDatabase &database, int version, QString *name, QS
     case 10:
         *name = QStringLiteral("add usage rollup materialization");
         return applyMigration010(database, error_message);
+    case 11:
+        *name = QStringLiteral("persist prompt lock state");
+        return applyMigration011(database, error_message);
     default:
         setError(error_message, QStringLiteral("Unknown Promout database migration version: %1").arg(version));
         return false;

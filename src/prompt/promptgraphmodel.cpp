@@ -1,4 +1,5 @@
 #include "prompt/promptgraphmodel.h"
+#include "prompt/promptrepository.h"
 
 #include <algorithm>
 #include <cmath>
@@ -792,6 +793,11 @@ PromptGraphModel::PromptGraphModel(QObject *parent)
     settings.endGroup();
 }
 
+void PromptGraphModel::setRepository(PromptRepository *repository)
+{
+    repository_ = repository;
+}
+
 int PromptGraphModel::rowCount(const QModelIndex &parent) const
 {
     if (parent.isValid()) {
@@ -887,14 +893,11 @@ void PromptGraphModel::setNodes(const QVector<PromptNode> &nodes)
     beginResetModel();
     nodes_ = nodes;
     nodes_by_id_.clear();
+    locked_ids_.clear();
     for (const PromptNode &node : nodes_) {
         nodes_by_id_.insert(node.id, node);
-    }
-    for (auto iter = locked_ids_.begin(); iter != locked_ids_.end();) {
-        if (!nodes_by_id_.contains(*iter)) {
-            iter = locked_ids_.erase(iter);
-        } else {
-            ++iter;
+        if (node.is_locked) {
+            locked_ids_.insert(node.id);
         }
     }
     for (auto iter = hidden_ids_.begin(); iter != hidden_ids_.end();) {
@@ -1301,10 +1304,13 @@ void PromptGraphModel::toggleLockedNode(const QString &id)
         return;
     }
 
+    bool next_locked = true;
     if (locked_ids_.contains(id)) {
         locked_ids_.remove(id);
+        next_locked = false;
     } else {
         locked_ids_.insert(id);
+        next_locked = true;
     }
 
     const int row = rowForId(id);
@@ -1314,12 +1320,19 @@ void PromptGraphModel::toggleLockedNode(const QString &id)
             if (node.id == id) {
                 node.map_x = item.x;
                 node.map_y = item.y;
+                node.is_locked = next_locked;
                 nodes_by_id_.insert(id, node);
                 break;
             }
         }
         const QModelIndex model_index = index(row, 0);
         Q_EMIT dataChanged(model_index, model_index, {IsLockedRole});
+    }
+
+    if (repository_ != nullptr) {
+        QString persist_error;
+        const bool persisted = repository_->updateNodeLockState(id, next_locked, &persist_error);
+        static_cast<void>(persisted);
     }
 }
 

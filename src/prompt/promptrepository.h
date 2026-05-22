@@ -86,6 +86,7 @@ public:
                                   QString *error_message = nullptr);
     [[nodiscard]] bool restoreRevision(const QString &revision_id, QString *error_message = nullptr);
     [[nodiscard]] bool updateNodeParent(const QString &id, const QString &parent_id, QString *error_message = nullptr);
+    [[nodiscard]] bool updateNodeLockState(const QString &id, bool locked, QString *error_message = nullptr);
     [[nodiscard]] bool updateNodeMapPosition(const QString &id, int map_x, int map_y, QString *error_message = nullptr);
     [[nodiscard]] bool clearAllNodeMapPositions(QString *error_message = nullptr);
     [[nodiscard]] std::optional<PromptNode> copySubtree(const QString &source_id,
