@@ -573,7 +573,7 @@ ApplicationWindow {
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 22
+                        anchors.leftMargin: 28
                         anchors.rightMargin: 12
                         spacing: 10
 

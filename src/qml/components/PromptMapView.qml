@@ -252,19 +252,19 @@ Pane {
             if (trimmed.indexOf("# ") === 0) {
                 flushParagraph()
                 closeList()
-                html.push("<p style='font-size:18px; font-weight:700; margin: 4px 0 7px 0;'>" + inlineMarkdown(trimmed.substring(2)) + "</p>")
+                html.push("<p style='font-size:17px; font-weight:700; margin: 4px 0 6px 0;'>" + inlineMarkdown(trimmed.substring(2)) + "</p>")
                 continue
             }
             if (trimmed.indexOf("## ") === 0) {
                 flushParagraph()
                 closeList()
-                html.push("<p style='font-size:16px; font-weight:700; margin: 4px 0 6px 0;'>" + inlineMarkdown(trimmed.substring(3)) + "</p>")
+                html.push("<p style='font-size:15px; font-weight:700; margin: 4px 0 6px 0;'>" + inlineMarkdown(trimmed.substring(3)) + "</p>")
                 continue
             }
             if (trimmed.indexOf("### ") === 0) {
                 flushParagraph()
                 closeList()
-                html.push("<p style='font-size:14px; font-weight:700; margin: 3px 0 6px 0;'>" + inlineMarkdown(trimmed.substring(4)) + "</p>")
+                html.push("<p style='font-size:13px; font-weight:700; margin: 3px 0 5px 0;'>" + inlineMarkdown(trimmed.substring(4)) + "</p>")
                 continue
             }
 
@@ -276,8 +276,8 @@ Pane {
                 if (!inList || listType !== nextType) {
                     closeList()
                     html.push(nextType === "ol"
-                              ? "<ol style='margin: 0 0 8px 0; padding-left: 16px;'>"
-                              : "<ul style='margin: 0 0 8px 0; padding-left: 16px;'>")
+                              ? "<ol style='margin: 0 0 8px 0; padding-left: 12px;'>"
+                              : "<ul style='margin: 0 0 8px 0; padding-left: 12px;'>")
                     inList = true
                     listType = nextType
                 }
@@ -1545,7 +1545,7 @@ Pane {
             anchors.right: parent.right
             anchors.bottom: overviewActionBar.top
             anchors.margins: 12
-            width: 392
+            width: Math.min(480, Math.max(360, parent.width * 0.40))
             height: root.showNodePane ? Math.max(190, parent.height * 0.34) : Math.max(230, parent.height * 0.45)
             padding: 8
 
@@ -1562,21 +1562,45 @@ Pane {
 
                 Label {
                     width: parent.width
-                    text: PromptController.selectedTitle.length > 0 ? PromptController.selectedTitle : qsTr("Prompt Content")
-                    color: theme.text
-                    font.bold: true
-                    elide: Text.ElideRight
+                    text: qsTr("Prompt Content")
+                    color: theme.mutedText
+                    font.pixelSize: 11
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: 8
+
+                    Rectangle {
+                        width: 4
+                        height: titleText.implicitHeight + 4
+                        radius: 2
+                        color: theme.accent
+                    }
+
+                    Label {
+                        id: titleText
+                        width: parent.width - 12
+                        text: PromptController.selectedTitle.length > 0 ? PromptController.selectedTitle : qsTr("Untitled")
+                        color: theme.selection
+                        font.bold: true
+                        font.pixelSize: 17
+                        elide: Text.ElideRight
+                    }
                 }
 
                 ScrollView {
+                    id: contentPreviewScroll
                     width: parent.width
-                    height: parent.height - 70
+                    height: parent.height - 92
                     clip: true
                     contentWidth: availableWidth
+                    contentHeight: contentText.implicitHeight
                     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                     ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
                     Text {
+                        id: contentText
                         width: parent.width
                         text: root.promptMarkdownHtml(PromptController.selectedBody)
                         textFormat: Text.RichText
@@ -1590,14 +1614,8 @@ Pane {
                 Row {
                     width: parent.width
                     spacing: 6
+                    layoutDirection: Qt.RightToLeft
 
-                    PromoutToolButton {
-                        text: qsTr("Copy")
-                        iconName: "copy"
-                        iconColor: theme.icon
-                        iconSize: 13
-                        onClicked: PromptController.copySelectedPromptToClipboard()
-                    }
                     PromoutToolButton {
                         text: qsTr("Copy Chain")
                         iconName: "copy"
@@ -1606,11 +1624,11 @@ Pane {
                         onClicked: PromptController.copySelectedPromptWithAncestorsToClipboard()
                     }
                     PromoutToolButton {
-                        text: qsTr("Copy Md")
+                        text: qsTr("Copy")
                         iconName: "copy"
                         iconColor: theme.icon
                         iconSize: 13
-                        onClicked: PromptController.copySelectedPromptAsMarkdownToClipboard()
+                        onClicked: PromptController.copySelectedPromptToClipboard()
                     }
                 }
             }

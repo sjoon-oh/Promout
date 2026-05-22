@@ -170,6 +170,12 @@ Pane {
                 text: qsTr("Clear")
                 enabled: PromptGraphModel.hasActiveSearch || searchField.text.length > 0
                 onClicked: PromptController.clearSearch()
+                background: Rectangle {
+                    radius: 8
+                    color: parent.enabled ? (parent.down ? theme.selection : (parent.hovered ? theme.hover : theme.cardAlt)) : theme.field
+                    border.width: 1
+                    border.color: parent.enabled ? theme.border : theme.borderSubtle
+                }
             }
         }
 
@@ -202,12 +208,24 @@ Pane {
                 text: qsTr("Prev")
                 enabled: PromptGraphModel.searchResultCount > 0
                 onClicked: PromptController.selectPreviousSearchResult()
+                background: Rectangle {
+                    radius: 8
+                    color: parent.enabled ? (parent.down ? theme.selection : (parent.hovered ? theme.hover : theme.cardAlt)) : theme.field
+                    border.width: 1
+                    border.color: parent.enabled ? theme.border : theme.borderSubtle
+                }
             }
 
             Button {
                 text: qsTr("Next")
                 enabled: PromptGraphModel.searchResultCount > 0
                 onClicked: PromptController.selectNextSearchResult()
+                background: Rectangle {
+                    radius: 8
+                    color: parent.enabled ? (parent.down ? theme.selection : (parent.hovered ? theme.hover : theme.cardAlt)) : theme.field
+                    border.width: 1
+                    border.color: parent.enabled ? theme.border : theme.borderSubtle
+                }
             }
         }
 
@@ -239,6 +257,19 @@ Pane {
                 text: qsTr("Manage")
                 enabled: PromptController.allTags.length > 0
                 onClicked: tagManagerWindow.open()
+                background: Rectangle {
+                    radius: 8
+                    color: parent.enabled ? (parent.down ? theme.accentHover : (parent.hovered ? theme.selection : theme.cardAlt)) : theme.field
+                    border.width: 1
+                    border.color: parent.enabled ? theme.border : theme.borderSubtle
+                }
+                contentItem: Label {
+                    text: parent.text
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    color: theme.text
+                    font.bold: true
+                }
             }
         }
 
@@ -247,17 +278,51 @@ Pane {
             spacing: 6
 
             Button {
+                id: libraryButton
                 text: qsTr("Library")
+                Layout.preferredWidth: 0
                 Layout.fillWidth: true
                 enabled: PromptController.trashMode
                 onClicked: PromptController.showLibrary()
+                background: Rectangle {
+                    radius: 9
+                    color: !PromptController.trashMode
+                           ? theme.selection
+                           : (libraryButton.down ? theme.selection : (libraryButton.hovered ? theme.hover : theme.cardAlt))
+                    border.width: 1
+                    border.color: !PromptController.trashMode ? theme.selection : theme.border
+                }
+                contentItem: Label {
+                    text: libraryButton.text
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    color: !PromptController.trashMode ? theme.selectionText : theme.text
+                    font.bold: true
+                }
             }
 
             Button {
+                id: trashButton
                 text: qsTr("Trash")
+                Layout.preferredWidth: 0
                 Layout.fillWidth: true
                 enabled: !PromptController.trashMode
                 onClicked: PromptController.showTrash()
+                background: Rectangle {
+                    radius: 9
+                    color: PromptController.trashMode
+                           ? theme.selection
+                           : (trashButton.down ? theme.selection : (trashButton.hovered ? theme.hover : theme.cardAlt))
+                    border.width: 1
+                    border.color: PromptController.trashMode ? theme.selection : theme.border
+                }
+                contentItem: Label {
+                    text: trashButton.text
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    color: PromptController.trashMode ? theme.selectionText : theme.text
+                    font.bold: true
+                }
             }
         }
 
