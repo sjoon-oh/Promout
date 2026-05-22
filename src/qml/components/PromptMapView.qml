@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import Promout.Backend 1.0
 
 Pane {
@@ -175,6 +176,127 @@ Pane {
 
     function applyMapFilter() {
         PromptGraphModel.mapFilterQuery = mapFilterText
+    }
+
+    function escapeHtml(value) {
+        return String(value)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/\"/g, "&quot;")
+    }
+
+    function inlineMarkdown(value) {
+        var text = escapeHtml(value)
+        text = text.replace(/`([^`]+)`/g, "<code style='font-family: monospace; background-color: " + theme.field + "; padding: 1px 3px; border-radius: 4px;'>$1</code>")
+        text = text.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+        text = text.replace(/\*([^*]+)\*/g, "<i>$1</i>")
+        return text
+    }
+
+    function promptMarkdownHtml(markdown) {
+        if (!PromptController.hasSelection || markdown.length === 0) {
+            return "<p style='color:" + theme.mutedText + ";'>" + qsTr("No prompt content.") + "</p>"
+        }
+
+        var lines = String(markdown).split(/\r?\n/)
+        var html = []
+        var inCode = false
+        var inList = false
+        var listType = ""
+        var paragraph = []
+
+        function flushParagraph() {
+            if (paragraph.length > 0) {
+                html.push("<p style='margin: 0 0 8px 0; line-height: 1.4;'>" + inlineMarkdown(paragraph.join(" ")) + "</p>")
+                paragraph = []
+            }
+        }
+
+        function closeList() {
+            if (inList) {
+                html.push(listType === "ol" ? "</ol>" : "</ul>")
+                inList = false
+                listType = ""
+            }
+        }
+
+        for (var i = 0; i < lines.length; ++i) {
+            var raw = lines[i]
+            var trimmed = raw.trim()
+
+            if (trimmed.indexOf("```") === 0) {
+                flushParagraph()
+                closeList()
+                if (!inCode) {
+                    html.push("<pre style='font-family: monospace; font-size: 12px; white-space: pre-wrap; background-color:" + theme.field + "; border: 1px solid " + theme.borderSubtle + "; border-radius: 8px; padding: 8px;'>")
+                    inCode = true
+                } else {
+                    html.push("</pre>")
+                    inCode = false
+                }
+                continue
+            }
+
+            if (inCode) {
+                html.push(escapeHtml(raw) + "\n")
+                continue
+            }
+
+            if (trimmed.length === 0) {
+                flushParagraph()
+                closeList()
+                continue
+            }
+
+            if (trimmed.indexOf("# ") === 0) {
+                flushParagraph()
+                closeList()
+                html.push("<p style='font-size:18px; font-weight:700; margin: 4px 0 7px 0;'>" + inlineMarkdown(trimmed.substring(2)) + "</p>")
+                continue
+            }
+            if (trimmed.indexOf("## ") === 0) {
+                flushParagraph()
+                closeList()
+                html.push("<p style='font-size:16px; font-weight:700; margin: 4px 0 6px 0;'>" + inlineMarkdown(trimmed.substring(3)) + "</p>")
+                continue
+            }
+            if (trimmed.indexOf("### ") === 0) {
+                flushParagraph()
+                closeList()
+                html.push("<p style='font-size:14px; font-weight:700; margin: 3px 0 6px 0;'>" + inlineMarkdown(trimmed.substring(4)) + "</p>")
+                continue
+            }
+
+            var isBullet = (trimmed.indexOf("- ") === 0 || trimmed.indexOf("* ") === 0)
+            var isOrdered = /^\d+\.\s+/.test(trimmed)
+            if (isBullet || isOrdered) {
+                flushParagraph()
+                var nextType = isOrdered ? "ol" : "ul"
+                if (!inList || listType !== nextType) {
+                    closeList()
+                    html.push(nextType === "ol"
+                              ? "<ol style='margin: 0 0 8px 0; padding-left: 16px;'>"
+                              : "<ul style='margin: 0 0 8px 0; padding-left: 16px;'>")
+                    inList = true
+                    listType = nextType
+                }
+                var itemText = isOrdered ? trimmed.replace(/^\d+\.\s+/, "") : trimmed.substring(2)
+                html.push("<li style='margin-bottom: 2px;'>" + inlineMarkdown(itemText) + "</li>")
+                continue
+            }
+
+            closeList()
+            paragraph.push(trimmed)
+        }
+
+        flushParagraph()
+        closeList()
+        if (inCode) {
+            html.push("</pre>")
+        }
+
+        return html.join("\n")
     }
 
     function clampZoom(value) {
@@ -366,11 +488,11 @@ Pane {
     onHiddenPaneQueryChanged: refreshNodePanes()
 
     Behavior on selectedPathEmphasis {
-        NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+        NumberAnimation { duration: 180; easing.type: Easing.OutBack; easing.overshoot: 1.22 }
     }
 
     Behavior on motionBlend {
-        NumberAnimation { duration: 250; easing.type: Easing.OutCubic }
+        NumberAnimation { duration: 290; easing.type: Easing.OutBack; easing.overshoot: 1.16 }
     }
 
     clip: true
@@ -443,8 +565,8 @@ Pane {
                     loops: Animation.Infinite
                     from: 0.0
                     to: 1.0
-                    duration: 1200
-                    easing.type: Easing.InOutSine
+                    duration: 900
+                    easing.type: Easing.InOutQuad
                     onRunningChanged: root.queueEdgeRepaint()
                 }
 
@@ -454,22 +576,25 @@ Pane {
                         id: fitZoomAnim
                         target: root
                         property: "zoom"
-                        duration: 320
-                        easing.type: Easing.OutCubic
+                        duration: 420
+                        easing.type: Easing.OutBack
+                        easing.overshoot: 1.18
                     }
                     NumberAnimation {
                         id: fitXAnim
                         target: flick
                         property: "contentX"
-                        duration: 340
-                        easing.type: Easing.OutCubic
+                        duration: 430
+                        easing.type: Easing.OutBack
+                        easing.overshoot: 1.14
                     }
                     NumberAnimation {
                         id: fitYAnim
                         target: flick
                         property: "contentY"
-                        duration: 340
-                        easing.type: Easing.OutCubic
+                        duration: 430
+                        easing.type: Easing.OutBack
+                        easing.overshoot: 1.14
                     }
                 }
 
@@ -703,30 +828,6 @@ Pane {
                             ctx.setLineDash([])
                         }
 
-                        if (PromptGraphModel.layoutMode === 0) {
-                            const rootCards = []
-                            for (let i = 0; i < nodeRepeater.count; ++i) {
-                                const card = nodeRepeater.itemAt(i)
-                                if (card && card.parentId.length === 0 && !card.isHidden) {
-                                    rootCards.push(card)
-                                }
-                            }
-                            if (rootCards.length > 0) {
-                                let minX = Number.POSITIVE_INFINITY
-                                let maxX = Number.NEGATIVE_INFINITY
-                                let minY = Number.POSITIVE_INFINITY
-                                for (let i = 0; i < rootCards.length; ++i) {
-                                    const card = rootCards[i]
-                                    minX = Math.min(minX, card.x)
-                                    maxX = Math.max(maxX, card.x + card.width)
-                                    minY = Math.min(minY, card.y)
-                                }
-                                ctx.font = "bold 12px sans-serif"
-                                ctx.textAlign = "center"
-                                ctx.fillStyle = Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.92)
-                                ctx.fillText(qsTr("Root Items"), minX + (maxX - minX) / 2, Math.max(20, minY - 16))
-                            }
-                        }
                     }
 
                     Connections {
@@ -911,7 +1012,7 @@ Pane {
             }
         }
 
-        Row {
+        RowLayout {
             id: mapTopBar
             visible: !PromptController.trashMode
             anchors.left: parent.left
@@ -922,6 +1023,7 @@ Pane {
             TextField {
                 id: mapFilterField
                 width: 240
+                Layout.alignment: Qt.AlignVCenter
                 placeholderText: qsTr("Map filter: tag:, title:, path:, linked:, locked:")
                 text: root.mapFilterText
                 onTextChanged: root.mapFilterText = text
@@ -934,19 +1036,17 @@ Pane {
                 }
             }
 
-            PromoutToolButton {
+            Button {
                 text: qsTr("Apply")
-                iconName: "preview"
-                iconColor: theme.icon
-                iconSize: 14
+                Layout.alignment: Qt.AlignVCenter
+                Layout.preferredHeight: mapFilterField.implicitHeight
                 onClicked: root.applyMapFilter()
             }
 
-            PromoutToolButton {
+            Button {
                 text: qsTr("Clear")
-                iconName: "prompt"
-                iconColor: theme.icon
-                iconSize: 14
+                Layout.alignment: Qt.AlignVCenter
+                Layout.preferredHeight: mapFilterField.implicitHeight
                 onClicked: {
                     root.mapFilterText = ""
                     root.applyMapFilter()
@@ -1317,7 +1417,7 @@ Pane {
             visible: !PromptController.trashMode && root.showNodePane
             anchors.top: parent.top
             anchors.right: parent.right
-            anchors.bottom: overviewActionBar.top
+            anchors.bottom: promptContentPane.visible ? promptContentPane.top : overviewActionBar.top
             anchors.margins: 12
             width: 280
             padding: 8
@@ -1434,6 +1534,83 @@ Pane {
                             hoverEnabled: true
                             onClicked: PromptController.selectPrompt(modelData.id)
                         }
+                    }
+                }
+            }
+        }
+
+        Pane {
+            id: promptContentPane
+            visible: !PromptController.trashMode && PromptController.hasSelection
+            anchors.right: parent.right
+            anchors.bottom: overviewActionBar.top
+            anchors.margins: 12
+            width: 392
+            height: root.showNodePane ? Math.max(190, parent.height * 0.34) : Math.max(230, parent.height * 0.45)
+            padding: 8
+
+            background: Rectangle {
+                radius: 10
+                color: theme.card
+                border.width: 1
+                border.color: theme.border
+            }
+
+            Column {
+                anchors.fill: parent
+                spacing: 6
+
+                Label {
+                    width: parent.width
+                    text: PromptController.selectedTitle.length > 0 ? PromptController.selectedTitle : qsTr("Prompt Content")
+                    color: theme.text
+                    font.bold: true
+                    elide: Text.ElideRight
+                }
+
+                ScrollView {
+                    width: parent.width
+                    height: parent.height - 70
+                    clip: true
+                    contentWidth: availableWidth
+                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                    ScrollBar.vertical.policy: ScrollBar.AsNeeded
+
+                    Text {
+                        width: parent.width
+                        text: root.promptMarkdownHtml(PromptController.selectedBody)
+                        textFormat: Text.RichText
+                        wrapMode: Text.WordWrap
+                        color: theme.text
+                        linkColor: theme.accent
+                        font.pixelSize: 12
+                    }
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: 6
+
+                    PromoutToolButton {
+                        text: qsTr("Copy")
+                        iconName: "copy"
+                        iconColor: theme.icon
+                        iconSize: 13
+                        onClicked: PromptController.copySelectedPromptToClipboard()
+                    }
+                    PromoutToolButton {
+                        text: qsTr("Copy Chain")
+                        iconName: "copy"
+                        iconColor: theme.icon
+                        iconSize: 13
+                        onClicked: PromptController.copySelectedPromptWithAncestorsToClipboard()
+                    }
+                    PromoutToolButton {
+                        text: qsTr("Copy Md")
+                        iconName: "copy"
+                        iconColor: theme.icon
+                        iconSize: 13
+                        onClicked: PromptController.copySelectedPromptAsMarkdownToClipboard()
                     }
                 }
             }

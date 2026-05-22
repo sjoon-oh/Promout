@@ -17,7 +17,6 @@ Pane {
     readonly property int titleSize: 17
     readonly property int sectionTitleSize: 13
     readonly property int bodyTextSize: 13
-    readonly property int headingTextSize: 14
     property var revisionItems: []
     property var selectedRevisionDetails: ({})
     property var revisionDiffLines: []
@@ -163,115 +162,6 @@ Pane {
         return PromptController.hasSelection ? PromptController.compactBytes(value) : qsTr("—")
     }
 
-    function escapeHtml(value) {
-        return String(value)
-            .replace(/&/g, "&amp;")
-            .replace(/</g, "&lt;")
-            .replace(/>/g, "&gt;")
-            .replace(/\"/g, "&quot;")
-    }
-
-    function inlineMarkdown(value) {
-        var text = escapeHtml(value)
-        text = text.replace(/`([^`]+)`/g, "<code style='font-family: monospace; background-color: " + theme.field + "; padding: 1px 3px; border-radius: 4px;'>$1</code>")
-        text = text.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
-        text = text.replace(/\*([^*]+)\*/g, "<i>$1</i>")
-        return text
-    }
-
-    function markdownPreviewHtml(markdown) {
-        if (!PromptController.hasSelection || markdown.length === 0) {
-            return "<p style='color:" + theme.mutedText + ";'>" + qsTr("No prompt content to preview.") + "</p>"
-        }
-
-        var lines = String(markdown).split(/\r?\n/)
-        var html = []
-        var inCode = false
-        var inList = false
-        var paragraph = []
-
-        function flushParagraph() {
-            if (paragraph.length > 0) {
-                html.push("<p style='margin: 0 0 8px 0; line-height: 1.35;'>" + inlineMarkdown(paragraph.join(" ")) + "</p>")
-                paragraph = []
-            }
-        }
-
-        function closeList() {
-            if (inList) {
-                html.push("</ul>")
-                inList = false
-            }
-        }
-
-        for (var i = 0; i < lines.length; ++i) {
-            var raw = lines[i]
-            var trimmed = raw.trim()
-
-            if (trimmed.indexOf("```") === 0) {
-                flushParagraph()
-                closeList()
-                if (!inCode) {
-                    html.push("<pre style='font-family: monospace; font-size: 12px; white-space: pre-wrap; background-color:" + theme.field + "; border: 1px solid " + theme.borderSubtle + "; border-radius: 8px; padding: 8px;'>")
-                    inCode = true
-                } else {
-                    html.push("</pre>")
-                    inCode = false
-                }
-                continue
-            }
-
-            if (inCode) {
-                html.push(escapeHtml(raw) + "\n")
-                continue
-            }
-
-            if (trimmed.length === 0) {
-                flushParagraph()
-                closeList()
-                continue
-            }
-
-            if (trimmed.indexOf("# ") === 0) {
-                flushParagraph()
-                closeList()
-                html.push("<p style='font-size:" + root.headingTextSize + "px; font-weight:700; margin: 4px 0 6px 0;'>" + inlineMarkdown(trimmed.substring(2)) + "</p>")
-                continue
-            }
-            if (trimmed.indexOf("## ") === 0) {
-                flushParagraph()
-                closeList()
-                html.push("<p style='font-size:" + (root.headingTextSize - 1) + "px; font-weight:700; margin: 4px 0 6px 0;'>" + inlineMarkdown(trimmed.substring(3)) + "</p>")
-                continue
-            }
-            if (trimmed.indexOf("### ") === 0) {
-                flushParagraph()
-                closeList()
-                html.push("<p style='font-size:" + root.bodyTextSize + "px; font-weight:700; margin: 3px 0 5px 0;'>" + inlineMarkdown(trimmed.substring(4)) + "</p>")
-                continue
-            }
-
-            if (trimmed.indexOf("- ") === 0 || trimmed.indexOf("* ") === 0) {
-                flushParagraph()
-                if (!inList) {
-                    html.push("<ul style='margin-top: 0; margin-bottom: 8px;'>")
-                    inList = true
-                }
-                html.push("<li style='margin-bottom: 3px;'>" + inlineMarkdown(trimmed.substring(2)) + "</li>")
-                continue
-            }
-
-            closeList()
-            paragraph.push(trimmed)
-        }
-
-        flushParagraph()
-        closeList()
-        if (inCode) {
-            html.push("</pre>")
-        }
-        return html.join("\n")
-    }
 
     component StatRow: RowLayout {
         property string labelText: ""
@@ -516,66 +406,7 @@ Pane {
             }
 
             Frame {
-                Layout.fillWidth: true
-                Layout.preferredWidth: 0
-                Layout.preferredHeight: 270
-                padding: 12
-                clip: true
-
-                background: Rectangle {
-                    radius: 12
-                    color: theme.card
-                    border.width: 1
-                    border.color: theme.border
-                }
-
-                ColumnLayout {
-                    anchors.fill: parent
-                    spacing: 8
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 6
-
-                        PromoutIcon {
-                            Layout.preferredWidth: 14
-                            Layout.preferredHeight: 14
-                            name: "preview"
-                            color: theme.icon
-                            strokeWidth: 1.6
-                        }
-
-                        Label {
-                            text: qsTr("Prompt Preview")
-                            font.pixelSize: root.sectionTitleSize
-                            font.bold: true
-                            Layout.fillWidth: true
-                        }
-                    }
-
-                    ScrollView {
-                        id: previewScroll
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        clip: true
-                        contentWidth: availableWidth
-                        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-                        ScrollBar.vertical.policy: ScrollBar.AsNeeded
-
-                        Text {
-                            width: previewScroll.availableWidth
-                            text: root.markdownPreviewHtml(PromptController.selectedBody)
-                            textFormat: Text.RichText
-                            wrapMode: Text.WordWrap
-                            color: theme.text
-                            linkColor: theme.accent
-                            font.pixelSize: root.bodyTextSize
-                        }
-                    }
-                }
-            }
-
-            Frame {
+                visible: root.revisionItems.length > 0
                 Layout.fillWidth: true
                 Layout.preferredWidth: 0
                 Layout.preferredHeight: 214
@@ -619,16 +450,7 @@ Pane {
                         }
                     }
 
-                    Label {
-                        visible: root.revisionItems.length === 0
-                        text: PromptController.hasSelection ? qsTr("No saved revisions yet.") : qsTr("Select a prompt to view revisions.")
-                        color: theme.mutedText
-                        wrapMode: Text.WordWrap
-                        Layout.fillWidth: true
-                    }
-
                     ListView {
-                        visible: root.revisionItems.length > 0
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         clip: true

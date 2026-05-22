@@ -562,6 +562,9 @@ ApplicationWindow {
                             anchors.left: parent.left
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
+                            anchors.leftMargin: 8
+                            anchors.topMargin: 6
+                            anchors.bottomMargin: 6
                             width: 4
                             radius: 2
                             color: theme.accent
@@ -570,7 +573,7 @@ ApplicationWindow {
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 14
+                        anchors.leftMargin: 22
                         anchors.rightMargin: 12
                         spacing: 10
 

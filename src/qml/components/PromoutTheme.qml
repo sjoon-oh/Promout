@@ -1,4 +1,5 @@
 import QtQuick
+import Promout.Backend 1.0
 
 Item {
     id: root
@@ -15,7 +16,15 @@ Item {
         return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
     }
 
-    readonly property bool dark: luminance(systemPalette.window) < 0.48
+    readonly property bool dark: {
+        if (AppCore.themeMode === 1) {
+            return false
+        }
+        if (AppCore.themeMode === 2) {
+            return true
+        }
+        return luminance(systemPalette.window) < 0.48
+    }
 
     // Electric nightlife baseline:
     // #060607 #1b1c22 #2d2f3a #ff2e88 #2ef2ff

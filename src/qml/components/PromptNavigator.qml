@@ -285,12 +285,42 @@ Pane {
         }
 
         Label {
+            visible: false
+        }
+
+        RowLayout {
             Layout.fillWidth: true
-            text: PromptController.approximateMemoryUsage
-            color: theme.subtleText
-            horizontalAlignment: Text.AlignRight
-            elide: Text.ElideRight
-            font.pixelSize: 10
+            spacing: 8
+
+            PromoutToolButton {
+                Layout.alignment: Qt.AlignLeft
+                text: ""
+                iconName: AppCore.themeMode === 1
+                          ? "theme-light"
+                          : AppCore.themeMode === 2
+                            ? "theme-dark"
+                            : "theme-system"
+                iconColor: theme.icon
+                iconSize: 14
+                implicitWidth: 28
+                implicitHeight: 24
+                ToolTip.visible: hovered
+                ToolTip.text: AppCore.themeMode === 1
+                              ? qsTr("Light Mode")
+                              : AppCore.themeMode === 2
+                                ? qsTr("Dark Mode")
+                                : qsTr("System Mode")
+                onClicked: AppCore.cycleThemeMode()
+            }
+
+            Label {
+                Layout.fillWidth: true
+                text: PromptController.approximateMemoryUsage
+                color: theme.subtleText
+                horizontalAlignment: Text.AlignRight
+                elide: Text.ElideRight
+                font.pixelSize: 10
+            }
         }
     }
 

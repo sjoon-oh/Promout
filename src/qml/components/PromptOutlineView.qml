@@ -262,6 +262,14 @@ ListView {
             PromptController.selectPrompt(rowDelegate.nodeId)
             root.promptSelected()
         }
+
+        onDoubleClicked: {
+            if (PromptController.trashMode) {
+                return
+            }
+            PromptController.selectPrompt(rowDelegate.nodeId)
+            root.promptEditRequested()
+        }
     }
 
     Label {

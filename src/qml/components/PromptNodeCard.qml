@@ -60,12 +60,12 @@ Pane {
 
     Behavior on x {
         enabled: root.animatePosition
-        NumberAnimation { duration: 420; easing.type: Easing.OutBack; easing.overshoot: 1.65 }
+        NumberAnimation { duration: 500; easing.type: Easing.OutBack; easing.overshoot: 1.95 }
     }
 
     Behavior on y {
         enabled: root.animatePosition
-        NumberAnimation { duration: 440; easing.type: Easing.OutBack; easing.overshoot: 1.75 }
+        NumberAnimation { duration: 520; easing.type: Easing.OutBack; easing.overshoot: 2.05 }
     }
 
     Behavior on opacity {
@@ -85,9 +85,9 @@ Pane {
     SequentialAnimation {
         id: dropBounceAnimation
         alwaysRunToEnd: true
-        NumberAnimation { target: root; property: "scale"; to: 1.08; duration: 90; easing.type: Easing.OutCubic }
-        NumberAnimation { target: root; property: "scale"; to: 0.97; duration: 110; easing.type: Easing.OutCubic }
-        NumberAnimation { target: root; property: "scale"; to: 1.0; duration: 130; easing.type: Easing.OutBack; easing.overshoot: 1.3 }
+        NumberAnimation { target: root; property: "scale"; to: 1.11; duration: 90; easing.type: Easing.OutCubic }
+        NumberAnimation { target: root; property: "scale"; to: 0.95; duration: 130; easing.type: Easing.OutCubic }
+        NumberAnimation { target: root; property: "scale"; to: 1.0; duration: 170; easing.type: Easing.OutBack; easing.overshoot: 1.48 }
     }
 
     SequentialAnimation {

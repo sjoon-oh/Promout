@@ -182,6 +182,36 @@ Item {
                 line(x(0.30), y(0.60), x(0.46), y(0.50))
                 line(x(0.56), y(0.62), x(0.72), y(0.62))
                 break
+            case "theme-system":
+                circle(x(0.50), y(0.50), s * 0.32, false)
+                line(x(0.50), y(0.10), x(0.50), y(0.22))
+                line(x(0.50), y(0.78), x(0.50), y(0.90))
+                line(x(0.10), y(0.50), x(0.22), y(0.50))
+                line(x(0.78), y(0.50), x(0.90), y(0.50))
+                line(x(0.22), y(0.22), x(0.30), y(0.30))
+                line(x(0.70), y(0.70), x(0.78), y(0.78))
+                line(x(0.22), y(0.78), x(0.30), y(0.70))
+                line(x(0.70), y(0.30), x(0.78), y(0.22))
+                break
+            case "theme-light":
+                circle(x(0.50), y(0.50), s * 0.24, false)
+                line(x(0.50), y(0.10), x(0.50), y(0.22))
+                line(x(0.50), y(0.78), x(0.50), y(0.90))
+                line(x(0.10), y(0.50), x(0.22), y(0.50))
+                line(x(0.78), y(0.50), x(0.90), y(0.50))
+                line(x(0.22), y(0.22), x(0.30), y(0.30))
+                line(x(0.70), y(0.70), x(0.78), y(0.78))
+                line(x(0.22), y(0.78), x(0.30), y(0.70))
+                line(x(0.70), y(0.30), x(0.78), y(0.22))
+                break
+            case "theme-dark":
+                ctx.beginPath()
+                ctx.arc(x(0.48), y(0.50), s * 0.28, -Math.PI * 0.62, Math.PI * 0.62, false)
+                ctx.stroke()
+                ctx.beginPath()
+                ctx.arc(x(0.58), y(0.44), s * 0.22, -Math.PI * 0.62, Math.PI * 0.62, true)
+                ctx.stroke()
+                break
             case "move":
                 line(x(0.50), y(0.16), x(0.50), y(0.84))
                 line(x(0.16), y(0.50), x(0.84), y(0.50))
